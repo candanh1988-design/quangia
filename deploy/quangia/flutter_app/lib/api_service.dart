@@ -223,6 +223,25 @@ class ApiService {
     }
   }
 
+  Future<void> renameDevice(String id, String name, String room, String kind) async {
+    final resp = await http
+        .post(
+          _uri('/api/devices/rename'),
+          headers: _headers(jsonBody: true),
+          body: jsonEncode({
+            'id': id,
+            'name': name,
+            'room': room,
+            'kind': kind,
+          }),
+        )
+        .timeout(const Duration(seconds: 10));
+    if (resp.statusCode == 401) throw Exception('UNAUTHORIZED');
+    if (resp.statusCode >= 400) {
+      throw Exception(_extractError(resp.bodyBytes) ?? 'Không thể cập nhật thiết bị.');
+    }
+  }
+
   Future<void> deleteDevice(String id) async {
     final resp = await http
         .post(

@@ -22,6 +22,10 @@
 - **Cấu hình AI & API (nút ⚙️ cạnh nút làm mới trên thanh đầu trang):**
   - Bản web xem thử (`src/App.tsx`): mở hộp thoại nhập/lưu **Địa chỉ VPS**, **Địa chỉ AI / Xiaozhi Server**, **X-Api-Key** (ẩn/hiện, chỉ lưu `localStorage`), và sao chép nhanh 3 endpoint (`/api/assistant/status`, `/api/assistant/devices/set`, `/api/hardware/command`).
   - Bản web VPS (`deploy/quangia/web/index.html`): mở hộp thoại nhập/lưu **Địa chỉ AI / Xiaozhi Server** (`localStorage`), tự tạo và sao chép 3 endpoint theo địa chỉ web hiện tại; **không hiển thị hoặc lộ `api_key` thật của VPS ra trình duyệt** (lấy tại `/opt/quangia/CREDENTIALS.txt`).
+- **Hiệu ứng thẻ thiết bị kiểu công tắc kính phát sáng (trên cả Web xem thử, Web VPS và Flutter APK):**
+  - Khi **tắt**: thẻ kính trong suốt tối nhẹ, không đổ màu nền, vạch đáy mờ.
+  - Khi **bật**: toàn bộ thẻ sáng chuyển sắc từ dưới lên theo đúng màu thiết bị (xanh dương/ngọc cho quạt/máy lạnh/máy giặt, cam/vàng cho đèn/nồi cơm, xanh lá cho công tắc/tưới cây, tím cho TV...), kèm viền sáng đáy và thanh đèn nhỏ ở cạnh dưới (giữ nguyên toàn bộ icon, công tắc I/O và nút bút chì sửa tên).
+- Đã tối ưu hiển thị điện thoại trên web xem thử (`src/App.tsx`, `src/index.css`): tiêu đề không bị cắt mép phải, hàng nút trên gọn 1 hàng, 6 icon khu vực gọn 1 hàng, ẩn thanh cuộn ngang trắng và đặt `color-scheme: dark`.
 - Lưu trạng thái tạm thời trên trình duyệt xem thử qua `localStorage`.
 
 ### B. Backend VPS (`deploy/quangia/server.py` + `tuya_bridge.py` + `nginx-quangia.conf`)
@@ -52,12 +56,14 @@
 
 ### E. Dự án Flutter Android build APK (`deploy/quangia/flutter_app/`)
 - Gói sử dụng: `http`, `shared_preferences`, `media_kit` (`libmpv` phát mượt RTSP `udp`/`tcp` như lệnh `mpv`).
-- Các file đã tạo: `pubspec.yaml`, `lib/api_service.dart`, `lib/rtsp_view.dart`, `lib/main.dart`, `README.md`.
-- Đã bổ sung nút **⚙️ Cấu hình kết nối & API AI** ngay trong app Flutter để nhập/lưu:
-  - Địa chỉ VPS (`baseUrl`)
-  - Địa chỉ AI / Xiaozhi Server (tùy chọn)
-  - `X-Api-Key` (lưu riêng trên điện thoại)
-  - Sao chép nhanh 3 endpoint AI & nút **Test API AI**.
+- Các file đã tạo: `pubspec.yaml`, `lib/api_service.dart`, `lib/rtsp_view.dart`, `lib/main.dart`, `README.md`, và 6 ảnh phòng `assets/rooms/*.jpg`.
+- **Đã đồng bộ giao diện giống hệt bản web:**
+  - Tiêu đề **`HỆ THỐNG NHÀ THÔNG MINH MÁY TÍNH MŨI NÉ`** hiển thị rõ ở đầu trang (không còn bị co mất).
+  - Hàng chọn khu vực đổi từ chữ sang **icon tròn** (`Tất cả`, `Khách`, `Bếp`, `Tắm`, `Ngủ`, `Vườn`).
+  - Có **banner ảnh phòng**, nền mờ twilight, dòng `Trực tiếp · Cập nhật HH:MM:SS` và nút **Xem camera** theo phòng.
+  - Thẻ thiết bị dùng **công tắc I/O**, viền sáng theo loại thiết bị, dòng `${khu vực} · Tuya / Nội bộ`, và nút **bút chì (✏️)** mở hộp thoại **đổi tên / đổi khu vực / đổi biểu tượng** (`POST /api/devices/rename`) hoặc xóa có xác nhận.
+- Đã bổ sung nút **⚙️ Cấu hình kết nối & API AI** ngay trong app Flutter (VPS URL, Xiaozhi URL, `X-Api-Key`, sao chép endpoint, Test API AI).
+- Hướng dẫn gắn icon app (logo **MN** người dùng gửi) bằng `flutter_launcher_icons` đã ghi trong `flutter_app/README.md`.
 
 ### F. Tài liệu tổng hợp
 - Đã cập nhật `deploy/quangia/README.md` đầy đủ tới Mục 10 (VPS, Tuya, Nginx camera, nhiều camera theo khu vực, Xiaozhi, bảo mật, ESP32-S3, Flutter APK).
@@ -65,14 +71,14 @@
 ---
 
 ## 2. Trạng thái hiện tại & Việc cần làm tiếp (phía triển khai)
-- [x] Giao diện web xem thử gọn sạch + đổi tiêu đề mới.
+- [x] Giao diện web xem thử gọn sạch + đổi tiêu đề mới + nút ⚙️ cấu hình AI.
 - [x] Backend `server.py` hỗ trợ Tuya + Multi-camera + Xiaozhi API + ESP32-S3 Hardware API.
 - [x] Agent camera LAN hỗ trợ nhiều `CAMERA_ID`.
 - [x] Bộ khung firmware điều khiển ESP32-S3 + sơ đồ chân không xung đột.
-- [x] Bộ khung Flutter Android sẵn sàng build APK + màn hình cấu hình VPS/API AI.
+- [x] Bộ khung Flutter Android đồng bộ giao diện giống web + sửa/đổi tên thiết bị + cấu hình VPS/API AI.
 - [ ] **Chưa làm / Cần bạn thực hiện khi triển khai thực tế:**
   1. Đồng bộ các file mới (`server.py`, `web/index.html`, `nginx-quangia.conf`) lên VPS `/opt/quangia/`, kiểm tra `sudo nginx -t && sudo systemctl reload nginx && sudo systemctl restart quangia`.
   2. Chạy `camera_agent.py` với file `.env` thật trên máy LAN ở nhà.
-  3. (Nếu cần đồng bộ tiêu đề) Đổi chữ `Quản Gia Nhà` → `HỆ THỐNG NHÀ THÔNG MINH MÁY TÍNH MŨI NÉ` trong `deploy/quangia/web/index.html` và `flutter_app/lib/main.dart` nếu bạn muốn giống hệt bản xem thử.
-  4. Chạy `flutter create --platforms=android . && flutter pub get && flutter build apk --release` trong `deploy/quangia/flutter_app/` để xuất file `.apk`.
+  3. (Nếu cần đồng bộ tiêu đề) Đổi chữ `Quản Gia Nhà` → `HỆ THỐNG NHÀ THÔNG MINH MÁY TÍNH MŨI NÉ` trong `deploy/quangia/web/index.html`.
+  4. Lưu ảnh logo **MN** vào `deploy/quangia/flutter_app/assets/icon/app_icon.png`, thêm `flutter_launcher_icons` theo `flutter_app/README.md`, rồi chạy `flutter pub get && dart run flutter_launcher_icons && flutter build apk --release` để xuất APK mới.
   5. Nạp firmware `xiaozhi-esp32` (cho bo mic/loa) và `quangia_esp32_s3.ino` (cho bo relay/IR/RF) nếu làm phần cứng.

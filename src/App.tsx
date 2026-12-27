@@ -487,21 +487,23 @@ export default function App() {
       </div>
 
       {/* Main centered shell */}
-      <div className="relative z-10 mx-auto max-w-[820px] px-4 pt-3.5 pb-12 sm:px-5">
+      <div className="relative z-10 mx-auto max-w-[820px] px-3.5 pt-3 pb-10 sm:px-5 sm:pt-3.5 sm:pb-12">
         {/* Top bar */}
-        <header className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex shrink-0 items-center gap-2.5">
-            <span className="flex h-9 w-9 items-center justify-center rounded-[11px] border border-[#f59e0b]/45 bg-[#f59e0b]/12 text-[#f59e0b]">
+        <header className="flex flex-wrap items-center justify-between gap-2.5 sm:gap-3">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[11px] border border-[#f59e0b]/45 bg-[#f59e0b]/12 text-[#f59e0b]">
               <SmartHomeMark />
             </span>
-            <span className="text-[14px] font-bold tracking-tight text-white sm:text-[15.5px]">HỆ THỐNG NHÀ THÔNG MINH MÁY TÍNH MŨI NÉ</span>
+            <span className="min-w-0 text-[13px] leading-snug font-bold tracking-tight text-white sm:text-[15.5px]">HỆ THỐNG NHÀ THÔNG MINH MÁY TÍNH MŨI NÉ</span>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="no-scrollbar flex w-full flex-nowrap items-center gap-1.5 overflow-x-auto sm:w-auto sm:flex-wrap sm:gap-2">
             <button
               type="button"
               onClick={handleInstallClick}
-              className="inline-flex h-[38px] items-center gap-1.5 rounded-[10px] border border-[#232f3e] bg-[#10161e]/90 px-3 text-[13px] font-semibold text-[#e2e8f0] transition-colors hover:border-[#334459] hover:bg-[#161f2b]"
+              className="inline-flex h-[34px] w-[34px] shrink-0 items-center justify-center gap-1.5 rounded-[10px] border border-[#232f3e] bg-[#10161e]/90 text-[13px] font-semibold text-[#e2e8f0] transition-colors hover:border-[#334459] hover:bg-[#161f2b] sm:h-[38px] sm:w-auto sm:px-3"
+              aria-label="Cài ứng dụng"
+              title="Cài ứng dụng"
             >
               <Download className="h-4 w-4 text-[#9fb0c3]" />
               <span className="hidden sm:inline">Cài ứng dụng</span>
@@ -510,7 +512,9 @@ export default function App() {
             <button
               type="button"
               onClick={openAddModal}
-              className="inline-flex h-[38px] items-center gap-1.5 rounded-[10px] border border-[#232f3e] bg-[#10161e]/90 px-3 text-[13px] font-semibold text-[#e2e8f0] transition-colors hover:border-[#334459] hover:bg-[#161f2b]"
+              className="inline-flex h-[34px] w-[34px] shrink-0 items-center justify-center gap-1.5 rounded-[10px] border border-[#232f3e] bg-[#10161e]/90 text-[13px] font-semibold text-[#e2e8f0] transition-colors hover:border-[#334459] hover:bg-[#161f2b] sm:h-[38px] sm:w-auto sm:px-3"
+              aria-label="Thêm thiết bị"
+              title="Thêm thiết bị"
             >
               <Plus className="h-4 w-4 text-[#9fb0c3]" />
               <span className="hidden sm:inline">Thêm</span>
@@ -525,7 +529,9 @@ export default function App() {
                 }
                 setShowCameraModal(true);
               }}
-              className="inline-flex h-[38px] items-center gap-1.5 rounded-[10px] border border-[#232f3e] bg-[#10161e]/90 px-3 text-[13px] font-semibold text-[#e2e8f0] transition-colors hover:border-[#334459] hover:bg-[#161f2b]"
+              className="inline-flex h-[34px] w-[34px] shrink-0 items-center justify-center gap-1.5 rounded-[10px] border border-[#232f3e] bg-[#10161e]/90 text-[13px] font-semibold text-[#e2e8f0] transition-colors hover:border-[#334459] hover:bg-[#161f2b] sm:h-[38px] sm:w-auto sm:px-3"
+              aria-label="Camera"
+              title="Camera"
             >
               <Video className="h-4 w-4 text-[#9fb0c3]" />
               <span className="hidden sm:inline">Camera</span>
@@ -534,14 +540,15 @@ export default function App() {
             <button
               type="button"
               onClick={() => setShowTuyaModal(true)}
-              className={`inline-flex h-[38px] items-center gap-1.5 rounded-[10px] border px-3 text-[13px] font-semibold transition-colors ${
+              className={`inline-flex h-[34px] shrink-0 items-center gap-1.5 rounded-[10px] border px-2.5 text-[12px] font-semibold transition-colors sm:h-[38px] sm:px-3 sm:text-[13px] ${
                 tuyaConnected
                   ? 'border-[#1d6e52] bg-[#0e2d24]/95 text-[#34d399] hover:bg-[#12382d]'
                   : 'border-[#232f3e] bg-[#10161e]/90 text-[#e2e8f0] hover:border-[#334459]'
               }`}
             >
-              <Cloud className="h-4 w-4" />
-              <span>{tuyaConnected ? 'Tuya · Đã nối' : 'Tuya'}</span>
+              <Cloud className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
+              <span className="sm:hidden">{tuyaConnected ? 'Tuya · OK' : 'Tuya'}</span>
+              <span className="hidden sm:inline">{tuyaConnected ? 'Tuya · Đã nối' : 'Tuya'}</span>
             </button>
 
             <button
@@ -556,7 +563,7 @@ export default function App() {
               }}
               aria-label="Cấu hình AI & API"
               title="Cấu hình AI & API"
-              className="inline-flex h-[38px] w-[38px] items-center justify-center rounded-[10px] border border-[#232f3e] bg-[#10161e]/90 text-[#9fb0c3] transition-colors hover:border-[#334459] hover:text-white"
+              className="inline-flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-[10px] border border-[#232f3e] bg-[#10161e]/90 text-[#9fb0c3] transition-colors hover:border-[#334459] hover:text-white sm:h-[38px] sm:w-[38px]"
             >
               <Settings className="h-4 w-4" />
             </button>
@@ -566,7 +573,7 @@ export default function App() {
               onClick={handleRefresh}
               aria-label="Làm mới"
               title="Làm mới"
-              className="inline-flex h-[38px] w-[38px] items-center justify-center rounded-[10px] border border-[#232f3e] bg-[#10161e]/90 text-[#9fb0c3] transition-colors hover:border-[#334459] hover:text-white"
+              className="inline-flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-[10px] border border-[#232f3e] bg-[#10161e]/90 text-[#9fb0c3] transition-colors hover:border-[#334459] hover:text-white sm:h-[38px] sm:w-[38px]"
             >
               <RefreshCw className={`h-4 w-4 ${refreshing ? 'animate-spin' : ''}`} />
             </button>
@@ -574,7 +581,9 @@ export default function App() {
             <button
               type="button"
               onClick={() => setLoggedOut(true)}
-              className="inline-flex h-[38px] items-center gap-1.5 rounded-[10px] border border-[#232f3e] bg-[#10161e]/90 px-3 text-[13px] font-semibold text-[#e2e8f0] transition-colors hover:border-[#334459] hover:bg-[#161f2b]"
+              className="inline-flex h-[34px] w-[34px] shrink-0 items-center justify-center gap-1.5 rounded-[10px] border border-[#232f3e] bg-[#10161e]/90 text-[13px] font-semibold text-[#e2e8f0] transition-colors hover:border-[#334459] hover:bg-[#161f2b] sm:h-[38px] sm:w-auto sm:px-3"
+              aria-label="Đăng xuất"
+              title="Đăng xuất"
             >
               <LogOut className="h-4 w-4 text-[#9fb0c3]" />
               <span className="hidden sm:inline">Đăng xuất</span>
@@ -583,7 +592,7 @@ export default function App() {
         </header>
 
         {/* Circular room switcher row */}
-        <nav aria-label="Chọn khu vực" className="mt-5 flex items-start gap-3 overflow-x-auto pb-2">
+        <nav aria-label="Chọn khu vực" className="no-scrollbar mt-3.5 flex items-start justify-between gap-1.5 overflow-x-auto pb-1 sm:mt-5 sm:justify-start sm:gap-3 sm:pb-2">
           {rooms.map((room) => {
             const active = room.id === selectedRoom;
             return (
@@ -593,19 +602,19 @@ export default function App() {
                 onClick={() => setSelectedRoom(room.id)}
                 aria-pressed={active}
                 aria-label={room.id}
-                className="flex min-w-[56px] shrink-0 flex-col items-center gap-1.5"
+                className="flex min-w-[46px] shrink-0 flex-col items-center gap-1 sm:min-w-[56px] sm:gap-1.5"
               >
                 <span
-                  className={`flex h-12 w-12 items-center justify-center rounded-full border transition-all ${
+                  className={`flex h-10 w-10 items-center justify-center rounded-full border transition-all sm:h-12 sm:w-12 ${
                     active
                       ? 'border-white bg-white text-[#0b111a] shadow-[0_0_24px_rgba(255,255,255,0.16)]'
                       : 'border-[#222f40] bg-[#151e2a] text-[#a5b4c7] hover:border-[#34475f] hover:text-white'
                   }`}
                 >
-                  <RoomIconGlyph roomId={room.id} className="h-[20px] w-[20px]" />
+                  <RoomIconGlyph roomId={room.id} className="h-[18px] w-[18px] sm:h-[20px] sm:w-[20px]" />
                 </span>
                 <span
-                  className={`max-w-[66px] truncate text-[12px] font-semibold ${
+                  className={`max-w-[54px] truncate text-[11px] font-semibold sm:max-w-[66px] sm:text-[12px] ${
                     active ? 'text-white' : 'text-[#8b9bb0]'
                   }`}
                 >
@@ -619,7 +628,7 @@ export default function App() {
         {/* Room hero photo banner */}
         <section
           aria-live="polite"
-          className="relative mt-2.5 flex min-h-[176px] flex-wrap items-end justify-between gap-4 overflow-hidden rounded-[20px] border border-white/14 bg-[#10161e] p-5 shadow-[0_24px_48px_-28px_rgba(0,0,0,0.85)]"
+          className="relative mt-2.5 flex min-h-[132px] flex-wrap items-end justify-between gap-3 overflow-hidden rounded-[18px] border border-white/14 bg-[#10161e] p-4 shadow-[0_24px_48px_-28px_rgba(0,0,0,0.85)] sm:min-h-[176px] sm:gap-4 sm:rounded-[20px] sm:p-5"
         >
           {uniqueRoomImages.map((src) => (
             <img
@@ -640,18 +649,18 @@ export default function App() {
             className="pointer-events-none absolute inset-0 bg-[linear-gradient(90deg,rgba(7,10,15,0.62)_0%,rgba(7,10,15,0.12)_65%)]"
           />
 
-          <div className="relative z-10 flex min-w-0 items-center gap-3.5">
+          <div className="relative z-10 flex min-w-0 items-center gap-3">
             <div
-              className="flex h-12 w-12 shrink-0 items-center justify-center rounded-[14px] border border-white/18 bg-[#090d12]/60 backdrop-blur-md"
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[12px] border border-white/18 bg-[#090d12]/60 backdrop-blur-md sm:h-12 sm:w-12 sm:rounded-[14px]"
               style={{ color: activeRoom.accent }}
             >
-              <RoomIconGlyph roomId={activeRoom.id} className="h-[22px] w-[22px]" />
+              <RoomIconGlyph roomId={activeRoom.id} className="h-[19px] w-[19px] sm:h-[22px] sm:w-[22px]" />
             </div>
             <div className="min-w-0">
-              <h1 className="truncate text-[24px] leading-tight font-bold tracking-tight text-white drop-shadow-[0_2px_10px_rgba(0,0,0,0.55)]">
+              <h1 className="truncate text-[20px] leading-tight font-bold tracking-tight text-white drop-shadow-[0_2px_10px_rgba(0,0,0,0.55)] sm:text-[24px]">
                 {activeRoom.id === 'Tất cả' ? 'Tất cả khu vực' : activeRoom.id}
               </h1>
-              <p className="mt-0.5 text-[13.5px] text-white/80 tabular-nums drop-shadow-[0_1px_6px_rgba(0,0,0,0.55)]">
+              <p className="mt-0.5 text-[12.5px] text-white/80 tabular-nums drop-shadow-[0_1px_6px_rgba(0,0,0,0.55)] sm:text-[13.5px]">
                 {onCount} đang bật · {visibleDevices.length} thiết bị
               </p>
             </div>
@@ -666,7 +675,7 @@ export default function App() {
                   setShowCameraForm(false);
                   setShowCameraModal(true);
                 }}
-                className="inline-flex h-[40px] items-center gap-1.5 rounded-[11px] border border-white/22 bg-[#090d12]/65 px-3.5 text-[13px] font-semibold text-white backdrop-blur-md transition-colors hover:border-white/38 hover:bg-[#0f1722]/85"
+                className="inline-flex h-[36px] items-center gap-1.5 rounded-[10px] border border-white/22 bg-[#090d12]/65 px-3 text-[12.5px] font-semibold text-white backdrop-blur-md transition-colors hover:border-white/38 hover:bg-[#0f1722]/85 sm:h-[40px] sm:rounded-[11px] sm:px-3.5 sm:text-[13px]"
               >
                 <Video className="h-3.5 w-3.5" />
                 {roomCameras.length > 1 ? `Xem ${roomCameras.length} camera` : 'Xem camera'}
@@ -675,7 +684,7 @@ export default function App() {
             <button
               type="button"
               onClick={openAddModal}
-              className="inline-flex h-[40px] items-center gap-1.5 rounded-[11px] border border-white/22 bg-[#090d12]/65 px-3.5 text-[13px] font-semibold text-white backdrop-blur-md transition-colors hover:border-white/38 hover:bg-[#0f1722]/85"
+              className="inline-flex h-[36px] items-center gap-1.5 rounded-[10px] border border-white/22 bg-[#090d12]/65 px-3 text-[12.5px] font-semibold text-white backdrop-blur-md transition-colors hover:border-white/38 hover:bg-[#0f1722]/85 sm:h-[40px] sm:rounded-[11px] sm:px-3.5 sm:text-[13px]"
             >
               <Plus className="h-3.5 w-3.5" />
               Thêm thiết bị
@@ -684,7 +693,7 @@ export default function App() {
         </section>
 
         {/* Realtime status line */}
-        <div className="mt-3.5 flex flex-wrap items-center gap-x-4 gap-y-1.5 border-b border-[#1c2532] pb-3.5 text-[13px] text-[#8b9bb0] tabular-nums">
+        <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-[#1c2532] pb-2.5 text-[12.5px] text-[#8b9bb0] tabular-nums sm:mt-3.5 sm:pb-3.5 sm:text-[13px]">
           <span className="inline-flex items-center gap-1.5 text-[#34d399]">
             <Radio className="h-3.5 w-3.5" />
             Trực tiếp
@@ -696,12 +705,12 @@ export default function App() {
         </div>
 
         {/* Devices section */}
-        <section className="mt-5" aria-labelledby="devicesHeading">
-          <div className="mb-3.5 flex items-center justify-between">
-            <h2 id="devicesHeading" className="text-[16px] font-bold tracking-tight text-white">
+        <section className="mt-3.5 sm:mt-5" aria-labelledby="devicesHeading">
+          <div className="mb-2.5 flex items-center justify-between sm:mb-3.5">
+            <h2 id="devicesHeading" className="text-[15px] font-bold tracking-tight text-white sm:text-[16px]">
               Thiết bị
             </h2>
-            <span className="text-[13px] text-[#8b9bb0] tabular-nums">
+            <span className="text-[12.5px] text-[#8b9bb0] tabular-nums sm:text-[13px]">
               {visibleDevices.length} thiết bị
             </span>
           </div>
@@ -712,19 +721,28 @@ export default function App() {
               <strong className="text-white">+ Thêm thiết bị</strong> để tạo mới.
             </div>
           ) : (
-            <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 md:grid-cols-4">
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-3.5 md:grid-cols-4">
               {visibleDevices.map((device) => {
                 const isOn = device.state === 'on';
                 const meta = getKindMeta(device.kind);
+                const isWarm =
+                  device.kind === 'light' ||
+                  device.kind === 'lamp_garden' ||
+                  device.kind === 'rice_cooker';
+                const barColor = isWarm ? '#ffffff' : '#fde047';
                 return (
                   <article
                     key={device.id}
-                    className="flex min-h-[196px] flex-col justify-between rounded-[18px] border p-4 transition-all duration-200"
+                    className="relative flex min-h-[188px] flex-col justify-between overflow-hidden rounded-[18px] border p-3.5 pb-5 backdrop-blur-md transition-all duration-300 sm:min-h-[204px] sm:p-4 sm:pb-5"
                     style={{
                       background: isOn
-                        ? `radial-gradient(210px 140px at 14% 10%, ${meta.softBg}, transparent 75%), rgba(13, 18, 25, 0.94)`
-                        : 'rgba(13, 18, 25, 0.88)',
-                      borderColor: isOn ? meta.border : '#1e2836',
+                        ? `linear-gradient(180deg, ${meta.accent}1a 0%, ${meta.accent}52 52%, ${meta.accent}cc 100%)`
+                        : 'linear-gradient(180deg, rgba(255,255,255,0.015) 0%, rgba(255,255,255,0.055) 100%)',
+                      borderColor: isOn ? `${meta.accent}99` : 'rgba(255,255,255,0.10)',
+                      borderBottomColor: isOn ? `${meta.accent}ee` : 'rgba(255,255,255,0.22)',
+                      boxShadow: isOn
+                        ? `0 12px 30px -10px ${meta.accent}8c, inset 0 -1px 0 rgba(255,255,255,0.45)`
+                        : 'none',
                     }}
                   >
                     <div>
@@ -735,8 +753,8 @@ export default function App() {
                           aria-label={`${isOn ? 'Tắt' : 'Bật'} ${device.name}`}
                           className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[12px] border transition-colors"
                           style={{
-                            background: isOn ? meta.softBg : '#17202c',
-                            borderColor: isOn ? meta.border : '#243142',
+                            background: isOn ? 'rgba(7,10,15,0.34)' : 'rgba(255,255,255,0.04)',
+                            borderColor: isOn ? 'rgba(255,255,255,0.24)' : 'rgba(255,255,255,0.10)',
                           }}
                         >
                           <DeviceProductIcon kind={device.kind} isOn={isOn} size={30} />
@@ -751,8 +769,8 @@ export default function App() {
                           onClick={() => toggleDevice(device.id)}
                           className="relative mt-0.5 inline-flex h-[28px] w-[52px] shrink-0 items-center rounded-full border transition-colors"
                           style={{
-                            background: isOn ? meta.accent : '#1b2431',
-                            borderColor: isOn ? meta.accent : '#2c3a4e',
+                            background: isOn ? 'rgba(9,13,18,0.42)' : 'rgba(255,255,255,0.06)',
+                            borderColor: isOn ? 'rgba(255,255,255,0.38)' : 'rgba(255,255,255,0.16)',
                           }}
                         >
                           <span
@@ -772,23 +790,43 @@ export default function App() {
                         </button>
                       </div>
 
-                      <h3 className="mt-3.5 truncate text-[15px] font-bold tracking-wide text-white">
+                      <h3
+                        className={`mt-3.5 truncate text-[15px] font-bold tracking-wide text-white ${
+                          isOn ? 'drop-shadow-[0_1px_6px_rgba(0,0,0,0.45)]' : ''
+                        }`}
+                      >
                         {device.name}
                       </h3>
                     </div>
 
                     <div className="mt-6">
-                      <p className="truncate pb-3 text-[12.5px] text-[#7c8ea3]">
+                      <p
+                        className={`truncate pb-3 text-[12.5px] ${
+                          isOn
+                            ? 'text-white/90 drop-shadow-[0_1px_4px_rgba(0,0,0,0.45)]'
+                            : 'text-[#8b9bb0]'
+                        }`}
+                      >
                         {device.room} · {device.source === 'tuya' ? 'Tuya' : 'Nội bộ'}
                       </p>
-                      <div className="flex items-center justify-between border-t border-white/[0.08] pt-3">
+                      <div
+                        className={`flex items-center justify-between border-t pt-3 ${
+                          isOn ? 'border-white/25' : 'border-white/[0.08]'
+                        }`}
+                      >
                         <span
-                          className="inline-flex items-center gap-1.5 text-[12.5px] font-semibold"
-                          style={{ color: isOn ? meta.accent : '#64748b' }}
+                          className={`inline-flex items-center gap-1.5 text-[12.5px] font-semibold ${
+                            isOn
+                              ? 'text-white drop-shadow-[0_1px_4px_rgba(0,0,0,0.45)]'
+                              : 'text-[#64748b]'
+                          }`}
                         >
                           <span
                             className="h-1.5 w-1.5 rounded-full"
-                            style={{ backgroundColor: isOn ? meta.accent : '#475569' }}
+                            style={{
+                              backgroundColor: isOn ? barColor : '#475569',
+                              boxShadow: isOn ? `0 0 8px ${barColor}` : 'none',
+                            }}
                           />
                           {isOn ? 'Đang bật' : 'Đang tắt'}
                         </span>
@@ -796,12 +834,26 @@ export default function App() {
                           type="button"
                           onClick={() => openEditModal(device)}
                           aria-label={`Chỉnh sửa ${device.name}`}
-                          className="flex h-7 w-7 items-center justify-center rounded-lg text-[#7c8ea3] transition-colors hover:bg-white/8 hover:text-white"
+                          className={`flex h-7 w-7 items-center justify-center rounded-lg transition-colors ${
+                            isOn
+                              ? 'text-white/90 hover:bg-black/20 hover:text-white'
+                              : 'text-[#7c8ea3] hover:bg-white/8 hover:text-white'
+                          }`}
                         >
                           <Pencil className="h-3.5 w-3.5" />
                         </button>
                       </div>
                     </div>
+
+                    {/* Bottom glowing indicator bar matching reference switch card */}
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute bottom-[7px] left-1/2 h-[4px] w-[28px] -translate-x-1/2 rounded-full transition-all duration-300"
+                      style={{
+                        backgroundColor: isOn ? barColor : 'rgba(255,255,255,0.20)',
+                        boxShadow: isOn ? `0 0 10px ${barColor}` : 'none',
+                      }}
+                    />
                   </article>
                 );
               })}

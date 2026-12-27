@@ -10,6 +10,7 @@
   body {
     background-color: #090d12;
     color: #eef2f6;
+    color-scheme: dark;
     font-family: var(--font-sans);
     -webkit-font-smoothing: antialiased;
   }
@@ -18,6 +19,14 @@
   pre {
     font-family: var(--font-mono);
   }
+}
+
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
 }
 
 @keyframes fan-spin {
