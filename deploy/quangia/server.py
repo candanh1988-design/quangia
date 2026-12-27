@@ -270,6 +270,85 @@ class SSEHub:
 
 SSE_HUB = SSEHub()
 
+HARDWARE_PROTOCOLS = {"ir", "rf"}
+HARDWARE_CODE_RE = re.compile(r"^[0-9a-fA-FxX_-]{1,64}$")
+HARDWARE_NODE_ONLINE_SECONDS = 15.0
+HARDWARE_MAX_QUEUE = 50
+
+
+class HardwareHub:
+    """Bộ đệm RAM an toàn luồng cho nút ESP32-S3 (GPIO relay + IR/RF)."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._commands: list[dict[str, Any]] = []
+        self._seq = 0
+        self._last_seen = 0.0
+        self._last_node = ""
+        self._last_signal: dict[str, Any] | None = None
+
+    def mark_seen(self, node_id: str = "") -> None:
+        with self._lock:
+            self._last_seen = time.monotonic()
+            if node_id:
+                self._last_node = node_id
+
+    def queue_command(self, protocol: str, code: str, bits: int = 32, label: str = "") -> dict[str, Any]:
+        with self._lock:
+            self._seq += 1
+            cmd = {
+                "seq": self._seq,
+                "protocol": protocol,
+                "code": code,
+                "bits": bits,
+                "label": label,
+                "ts": utc_now_iso(),
+            }
+            if len(self._commands) >= HARDWARE_MAX_QUEUE:
+                self._commands.pop(0)
+            self._commands.append(cmd)
+            return cmd
+
+    def pop_commands(self, node_id: str = "") -> list[dict[str, Any]]:
+        with self._lock:
+            self._last_seen = time.monotonic()
+            if node_id:
+                self._last_node = node_id
+            cmds = list(self._commands)
+            self._commands.clear()
+            return cmds
+
+    def record_signal(self, protocol: str, code: str, bits: int = 32, node_id: str = "") -> dict[str, Any]:
+        sig = {
+            "protocol": protocol,
+            "code": code,
+            "bits": bits,
+            "node_id": node_id or "esp32_s3",
+            "ts": utc_now_iso(),
+        }
+        with self._lock:
+            self._last_seen = time.monotonic()
+            if node_id:
+                self._last_node = node_id
+            self._last_signal = sig
+        return sig
+
+    def status(self) -> dict[str, Any]:
+        with self._lock:
+            now = time.monotonic()
+            age = round(now - self._last_seen, 1) if self._last_seen > 0 else None
+            online = age is not None and age <= HARDWARE_NODE_ONLINE_SECONDS
+            return {
+                "online": online,
+                "node_id": self._last_node or "esp32_s3",
+                "age_seconds": age,
+                "pending_commands": len(self._commands),
+                "last_signal": dict(self._last_signal) if self._last_signal else None,
+            }
+
+
+HARDWARE_HUB = HardwareHub()
+
 
 def hash_password(password: str, salt_hex: str, iterations: int = PBKDF2_ITERATIONS) -> str:
     salt = bytes.fromhex(salt_hex)
@@ -1296,6 +1375,34 @@ class QuanGiaHandler(BaseHTTPRequestHandler):
             self.send_json(HTTPStatus.OK, {"ok": True, "devices": devices, "cameras": cameras, "events": events})
             return
 
+        if path == "/api/hardware/state":
+            if not self.require_api_key():
+                return
+            query = parse_qs(urlparse(self.path).query)
+            node_id = clean_text((query.get("node") or ["esp32_s3"])[0], 48, "esp32_s3")
+            conn = open_db()
+            try:
+                all_devs = fetch_devices(conn)
+            finally:
+                conn.close()
+            local_devs = [
+                {"id": d["id"], "name": d["name"], "room": d["room"], "state": d["state"]}
+                for d in all_devs
+                if d.get("source") != "tuya"
+            ]
+            cmds = HARDWARE_HUB.pop_commands(node_id)
+            self.send_json(HTTPStatus.OK, {"ok": True, "devices": local_devs, "commands": cmds})
+            return
+
+        if path == "/api/hardware/status":
+            api_key_hdr = self.headers.get("X-Api-Key", "")
+            expected_key = CONFIG.get("api_key", "")
+            has_key = bool(api_key_hdr and expected_key and hmac.compare_digest(api_key_hdr, expected_key))
+            if not has_key and not self.require_auth():
+                return
+            self.send_json(HTTPStatus.OK, {"ok": True, "hardware": HARDWARE_HUB.status()})
+            return
+
         if path.startswith("/api/"):
             self.send_json(HTTPStatus.NOT_FOUND, {"error": "Không tìm thấy API."})
             return
@@ -1611,6 +1718,25 @@ class QuanGiaHandler(BaseHTTPRequestHandler):
             self.handle_devices_set()
             return
 
+        if path == "/api/hardware/report":
+            if not self.require_api_key():
+                return
+            self.handle_hardware_report()
+            return
+
+        if path == "/api/hardware/command":
+            api_key_hdr = self.headers.get("X-Api-Key", "")
+            expected_key = CONFIG.get("api_key", "")
+            has_key = bool(api_key_hdr and expected_key and hmac.compare_digest(api_key_hdr, expected_key))
+            if not has_key:
+                if not self.require_auth():
+                    return
+                if not self.check_same_origin_csrf():
+                    self.send_json(HTTPStatus.FORBIDDEN, {"error": "Origin không hợp lệ."})
+                    return
+            self.handle_hardware_command()
+            return
+
         # Tất cả API POST còn lại yêu cầu đăng nhập + kiểm tra CSRF Origin
         if path in (
             "/api/devices/add",
@@ -1802,6 +1928,97 @@ class QuanGiaHandler(BaseHTTPRequestHandler):
 
         broadcast_state("device:set")
         self.send_json(HTTPStatus.OK, {"ok": True, "device": updated_device, "event": event})
+
+    def handle_hardware_command(self) -> None:
+        body, err, status = self.read_json_body()
+        if err or body is None:
+            self.send_json(status, {"error": err or "Dữ liệu không hợp lệ."})
+            return
+        protocol = clean_text(body.get("protocol"), 12, "").lower()
+        if protocol not in HARDWARE_PROTOCOLS:
+            self.send_json(HTTPStatus.BAD_REQUEST, {"error": "Trường 'protocol' phải là 'ir' hoặc 'rf'."})
+            return
+        code = clean_text(body.get("code"), 64, "")
+        if not HARDWARE_CODE_RE.match(code):
+            self.send_json(HTTPStatus.BAD_REQUEST, {"error": "Mã IR/RF không hợp lệ (chỉ nhận hex hoặc số)."})
+            return
+        bits_raw = body.get("bits", 32)
+        if not isinstance(bits_raw, int) or isinstance(bits_raw, bool) or not (1 <= bits_raw <= 128):
+            self.send_json(HTTPStatus.BAD_REQUEST, {"error": "Trường 'bits' phải là số nguyên 1..128."})
+            return
+        label = clean_text(body.get("label"), TEXT_SHORT_MAX_LEN, "")
+        cmd = HARDWARE_HUB.queue_command(protocol, code, bits_raw, label)
+        self.send_json(HTTPStatus.ACCEPTED, {"ok": True, "command": cmd})
+
+    def handle_hardware_report(self) -> None:
+        body, err, status = self.read_json_body()
+        if err or body is None:
+            self.send_json(status, {"error": err or "Dữ liệu không hợp lệ."})
+            return
+        node_id = clean_text(body.get("node_id"), 48, "esp32_s3")
+        HARDWARE_HUB.mark_seen(node_id)
+        result: dict[str, Any] = {"ok": True}
+
+        # Ghi nhận tín hiệu IR/RF học được từ remote
+        protocol = clean_text(body.get("protocol"), 12, "").lower()
+        code = clean_text(body.get("code"), 64, "")
+        if protocol in HARDWARE_PROTOCOLS and code:
+            if not HARDWARE_CODE_RE.match(code):
+                self.send_json(HTTPStatus.BAD_REQUEST, {"error": "Mã IR/RF không hợp lệ."})
+                return
+            bits_raw = body.get("bits", 32)
+            bits = bits_raw if isinstance(bits_raw, int) and not isinstance(bits_raw, bool) and 1 <= bits_raw <= 128 else 32
+            sig = HARDWARE_HUB.record_signal(protocol, code, bits, node_id)
+            with DB_WRITE_LOCK:
+                conn = open_db()
+                try:
+                    insert_event_record(
+                        conn,
+                        event_type="sensor",
+                        source=node_id,
+                        title=f"Nhận mã {protocol.upper()} từ ESP32-S3",
+                        detail=f"Mã: {code} ({bits} bit)",
+                    )
+                    conn.commit()
+                finally:
+                    conn.close()
+            result["signal"] = sig
+
+        # Báo cáo nút bấm tay / GPIO đổi trạng thái thiết bị nội bộ
+        device_id = clean_text(body.get("device_id"), DEVICE_ID_MAX_LEN, "")
+        if device_id and "on" in body:
+            if not isinstance(body.get("on"), bool):
+                self.send_json(HTTPStatus.BAD_REQUEST, {"error": "Trường 'on' phải là boolean."})
+                return
+            new_state = "on" if body["on"] else "off"
+            with DB_WRITE_LOCK:
+                conn = open_db()
+                try:
+                    row = conn.execute(
+                        "SELECT id, name, room, source FROM devices WHERE id = ?",
+                        (device_id,),
+                    ).fetchone()
+                    if row is not None and row["source"] != "tuya":
+                        now = utc_now_iso()
+                        conn.execute(
+                            "UPDATE devices SET state = ?, updated = ? WHERE id = ?",
+                            (new_state, now, device_id),
+                        )
+                        insert_event_record(
+                            conn,
+                            event_type="device",
+                            source=node_id,
+                            title=f"{'Bật' if new_state == 'on' else 'Tắt'} {row['name']}",
+                            detail=f"{row['room']} · nút nhấn ESP32-S3",
+                        )
+                        conn.commit()
+                        result["device_id"] = device_id
+                        result["state"] = new_state
+                finally:
+                    conn.close()
+            broadcast_state("hardware:report")
+
+        self.send_json(HTTPStatus.OK, result)
 
     def handle_devices_add(self) -> None:
         body, err, status = self.read_json_body()

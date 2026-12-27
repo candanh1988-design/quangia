@@ -327,3 +327,27 @@ Vì `xiaozhi-esp32-server` chạy cùng Docker bridge với VPS (`172.18.0.1`), 
 6. **Không sửa nhầm `/xiaozhi/...`:** Khi dán thêm block Nginx cho `/home/`, giữ nguyên toàn bộ location `/xiaozhi/...` đang chạy và luôn kiểm tra bằng `sudo nginx -t` trước khi reload.
 7. **Tối ưu ảnh nền khu vực:** Đảm bảo 6 file ảnh (`all.jpg`, `living.jpg`, `kitchen.jpg`, `bathroom.jpg`, `bedroom.jpg`, `garden.jpg`) nằm trong `/opt/quangia/web/rooms/` với quyền `644`.
 
+## 9. Phần cứng ESP32-S3 (Relay GPIO + IR + RF 433MHz + Mic/Loa trợ lý)
+
+Thư mục `esp32_s3/` đi kèm sẵn mã nguồn mẫu và sơ đồ chân không xung đột cho bo **ESP32-S3 (N8R2 / N16R8)**:
+- **`esp32_s3/quangia_esp32_s3.ino`**: firmware mẫu điều khiển 4 relay (`GPIO 4, 5, 6, 7`), thu/phát hồng ngoại IR (`GPIO 15/16`), thu/phát RF 433MHz (`GPIO 17/18`) và chừa sẵn chân I2S cho **Mic INMP441** (`WS=13, SCK=14, SD=12`) & **Loa MAX98357A** (`DIN=9, BCLK=10, LRC=11`).
+- **`esp32_s3/HARDWARE_GUIDE.md`**: bảng đấu dây chi tiết, lưu ý transistor cho LED IR, cầu phân áp cho RF 5V, nguồn `5V 2A–3A` và cách ghép với firmware **Xiaozhi**.
+- **API phần cứng trên `server.py` (yêu cầu `X-Api-Key`):**
+  - `GET /api/hardware/state?node=<id>` — đồng bộ trạng thái thiết bị nội bộ & nhận lệnh IR/RF chờ phát.
+  - `POST /api/hardware/command` — xếp lệnh phát IR/RF (`{"protocol":"ir","code":"0x20DF10EF","bits":32}`).
+  - `POST /api/hardware/report` — ESP32-S3 báo cáo mã IR/RF vừa học được hoặc nút bấm vật lý đổi trạng thái.
+  - `GET /api/hardware/status` — kiểm tra node online & mã IR/RF gần nhất.
+
+## 10. Build app Android (`.apk`) bằng Flutter
+
+Thư mục **`flutter_app/`** chứa sẵn dự án Flutter hoàn chỉnh:
+- **`http`**: gọi trực tiếp API VPS (`/api/login`, `/api/state`, `/api/devices/*`, `/api/cameras*`).
+- **`shared_preferences`**: lưu địa chỉ VPS, cookie `qg_session` và link RTSP từng camera **riêng trên điện thoại**.
+- **`media_kit` (`libmpv`)**: phát trực tiếp RTSP (`udp` cho Yoosee, `tcp` cho Tapo/Imou/Ezviz/Hikvision/Dahua) với độ trễ thấp (cùng engine với lệnh `mpv`).
+- Xem chi tiết lệnh build tại `flutter_app/README.md` (`flutter create --platforms=android .` → `flutter pub get` → `flutter build apk --release`).
+
+> Nhật ký chi tiết những gì đã làm và các bước tiếp theo được lưu tại **`PROGRESS.md`**.
+
+
+
+

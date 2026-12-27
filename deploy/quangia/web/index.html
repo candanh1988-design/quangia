@@ -776,6 +776,13 @@
           <span id="tuyaBtnLabel">Tuya</span>
         </button>
 
+        <button id="aiSettingsBtn" class="btn-ghost btn-icon" type="button" aria-label="Cấu hình AI & API" title="Cấu hình AI & API">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="3" />
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z" />
+          </svg>
+        </button>
+
         <button id="refreshBtn" class="btn-ghost btn-icon" type="button" aria-label="Làm mới trạng thái" title="Làm mới">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
             <path d="M21 12a9 9 0 1 1-2.64-6.36" />
@@ -852,16 +859,6 @@
         <span id="devicesSectionMeta" class="section-meta"></span>
       </div>
       <div id="devicesGrid" class="devices-grid"></div>
-    </section>
-
-    <section aria-labelledby="eventsHeading">
-      <div class="section-head">
-        <div class="section-title-group">
-          <h2 id="eventsHeading" class="section-title">Hoạt động gần nhất</h2>
-        </div>
-        <span id="eventsCount" class="section-meta"></span>
-      </div>
-      <div id="eventsBox" class="events-box"></div>
     </section>
   </div>
 
@@ -1048,6 +1045,33 @@
       <div class="modal-footer">
         <button id="deleteCancelBtn" class="btn-ghost" type="button">Hủy</button>
         <button id="deleteConfirmBtn" class="btn-danger-solid" type="button">Xóa thiết bị</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal Cấu hình AI & API -->
+  <div id="aiSettingsModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="aiSettingsTitle">
+    <div class="modal-card" style="max-width:540px;">
+      <div class="modal-head">
+        <h2 id="aiSettingsTitle" class="modal-title">Cấu hình kết nối &amp; API AI</h2>
+        <button id="aiSettingsCloseBtn" class="icon-action" type="button" aria-label="Đóng">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12" /></svg>
+        </button>
+      </div>
+      <p style="margin:0 0 14px;font-size:13px;color:var(--muted);line-height:1.5;">
+        AI (Xiaozhi hoặc trợ lý riêng) gọi trực tiếp vào VPS kèm header <code class="cam-id-code">X-Api-Key</code> (lấy từ <code class="cam-id-code">/opt/quangia/CREDENTIALS.txt</code> trên VPS — không hiển thị khóa mật lên trình duyệt).
+      </p>
+      <div class="field-stack">
+        <div>
+          <label for="aiServerUrlInput" class="field-label">Địa chỉ AI / Xiaozhi Server (tùy chọn)</label>
+          <input id="aiServerUrlInput" class="input" maxlength="160" placeholder="http://IP_VPS/xiaozhi" style="font-family:var(--font-mono);" />
+        </div>
+        <div id="aiEndpointsList" class="field-stack" style="gap:8px;"></div>
+        <div id="aiSavedText" class="hidden" style="font-size:12.5px;color:var(--ok);">Đã lưu cấu hình AI trên trình duyệt này.</div>
+        <div class="modal-footer">
+          <button id="aiSettingsCancelBtn" class="btn-ghost" type="button">Đóng</button>
+          <button id="aiSettingsSaveBtn" class="btn-primary" type="button">Lưu</button>
+        </div>
       </div>
     </div>
   </div>
@@ -1797,6 +1821,7 @@
       }
 
       function renderEvents(events) {
+        if (!eventsBox || !eventsCount) return;
         eventsBox.textContent = "";
         const list = Array.isArray(events) ? events : [];
         eventsCount.textContent = list.length > 0 ? list.length + " mục" : "";
@@ -2516,7 +2541,7 @@
         showBannerError("");
         setInlineError(loginError, loginErrorMsg, "");
         devicesGrid.textContent = "";
-        eventsBox.textContent = "";
+        if (eventsBox) eventsBox.textContent = "";
         showView("login");
         passwordInput.focus();
       }
@@ -2602,7 +2627,76 @@
       tuyaRestoreBtn.addEventListener("click", restoreHiddenTuya);
       tuyaDisconnectBtn.addEventListener("click", disconnectTuya);
 
-      [addModal, renameModal, deleteModal, snapshotModal, cameraModal, cameraFormModal, tuyaModal].forEach(function (backdrop) {
+      const aiSettingsBtn = document.getElementById("aiSettingsBtn");
+      const aiSettingsModal = document.getElementById("aiSettingsModal");
+      const aiServerUrlInput = document.getElementById("aiServerUrlInput");
+      const aiEndpointsList = document.getElementById("aiEndpointsList");
+      const aiSavedText = document.getElementById("aiSavedText");
+      function renderAiEndpoints() {
+        const base = window.location.origin + window.location.pathname.replace(/\/+$/, "");
+        const items = [
+          { label: "GET Trạng thái thiết bị & camera", url: base + "/api/assistant/status" },
+          { label: "POST Bật/tắt thiết bị", url: base + "/api/assistant/devices/set" },
+          { label: "POST Gửi lệnh IR/RF ESP32-S3", url: base + "/api/hardware/command" }
+        ];
+        aiEndpointsList.textContent = "";
+        items.forEach(function (item) {
+          const box = document.createElement("div");
+          box.className = "cam-meta-bar";
+          box.style.marginTop = "0";
+          const left = document.createElement("div");
+          left.style.minWidth = "0";
+          left.style.flex = "1";
+          const lbl = document.createElement("div");
+          lbl.style.fontSize = "11px";
+          lbl.style.color = "var(--muted)";
+          lbl.textContent = item.label;
+          const codeEl = document.createElement("code");
+          codeEl.className = "cam-id-code";
+          codeEl.style.display = "inline-block";
+          codeEl.style.marginTop = "4px";
+          codeEl.style.wordBreak = "break-all";
+          codeEl.textContent = item.url;
+          left.appendChild(lbl);
+          left.appendChild(codeEl);
+          const copyBtn = document.createElement("button");
+          copyBtn.type = "button";
+          copyBtn.className = "btn-ghost";
+          copyBtn.style.minHeight = "32px";
+          copyBtn.style.padding = "4px 10px";
+          copyBtn.style.fontSize = "11.5px";
+          copyBtn.textContent = "Chép";
+          copyBtn.addEventListener("click", function () {
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+              navigator.clipboard.writeText(item.url).then(function () {
+                copyBtn.textContent = "Đã chép";
+                setTimeout(function () { copyBtn.textContent = "Chép"; }, 1600);
+              }).catch(function () {});
+            }
+          });
+          box.appendChild(left);
+          box.appendChild(copyBtn);
+          aiEndpointsList.appendChild(box);
+        });
+      }
+      function openAiSettingsModal() {
+        try { aiServerUrlInput.value = window.localStorage.getItem("qg_ai_server_url") || ""; } catch (_e) {}
+        aiSavedText.classList.add("hidden");
+        renderAiEndpoints();
+        aiSettingsModal.classList.remove("hidden");
+      }
+      function closeAiSettingsModal() {
+        aiSettingsModal.classList.add("hidden");
+      }
+      aiSettingsBtn.addEventListener("click", openAiSettingsModal);
+      document.getElementById("aiSettingsCloseBtn").addEventListener("click", closeAiSettingsModal);
+      document.getElementById("aiSettingsCancelBtn").addEventListener("click", closeAiSettingsModal);
+      document.getElementById("aiSettingsSaveBtn").addEventListener("click", function () {
+        try { window.localStorage.setItem("qg_ai_server_url", aiServerUrlInput.value.trim()); } catch (_e) {}
+        aiSavedText.classList.remove("hidden");
+      });
+
+      [addModal, renameModal, deleteModal, snapshotModal, cameraModal, cameraFormModal, tuyaModal, aiSettingsModal].forEach(function (backdrop) {
         backdrop.addEventListener("click", function (ev) {
           if (ev.target !== backdrop) return;
           if (backdrop === addModal) closeAddModal();
@@ -2612,6 +2706,7 @@
           if (backdrop === cameraModal) closeCameraModal();
           if (backdrop === cameraFormModal) closeCameraFormModal();
           if (backdrop === tuyaModal) closeTuyaModal();
+          if (backdrop === aiSettingsModal) closeAiSettingsModal();
         });
       });
 
