@@ -1,0 +1,25 @@
+[Unit]
+Description=Quan Gia Nha - Smart Home Control Backend (Tuya SDK + Realtime SSE)
+After=network-online.target docker.service
+Wants=network-online.target docker.service
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/opt/quangia
+ExecStart=/opt/quangia/venv/bin/python /opt/quangia/server.py
+Environment=PYTHONUNBUFFERED=1
+Restart=always
+RestartSec=3
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=quangia
+
+# Hardening cơ bản
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/opt/quangia
+
+[Install]
+WantedBy=multi-user.target

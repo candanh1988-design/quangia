@@ -1,0 +1,2118 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#090d12" />
+  <meta name="color-scheme" content="dark" />
+  <title>Quản Gia Nhà</title>
+  <style>
+    :root {
+      --bg: #090d12;
+      --surface: #111720;
+      --surface-elevated: #151d28;
+      --surface-hover: #182230;
+      --border: #1e2836;
+      --border-strong: #2c3a4e;
+      --text: #eef2f6;
+      --muted: #8b9bb0;
+      --muted-dim: #5d6c80;
+      --accent: #f59e0b;
+      --accent-hover: #fbbf24;
+      --ok: #34d399;
+      --ok-soft: rgba(52, 211, 153, 0.13);
+      --ok-border: rgba(52, 211, 153, 0.36);
+      --danger: #f87171;
+      --danger-soft: rgba(248, 113, 113, 0.12);
+      --danger-border: rgba(248, 113, 113, 0.36);
+      --radius: 18px;
+      --radius-sm: 11px;
+      --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      min-height: 100%;
+      background:
+        radial-gradient(680px 320px at 50% -110px, rgba(245, 158, 11, 0.055), transparent 72%),
+        var(--bg);
+      background-repeat: no-repeat;
+      color: var(--text);
+      font-family: var(--font-sans);
+      font-size: 15px;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    button, input, select { font: inherit; color: inherit; }
+    button:focus-visible, input:focus-visible, select:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+    .hidden { display: none !important; }
+
+    .shell {
+      position: relative;
+      z-index: 1;
+      width: 100%;
+      max-width: 860px;
+      margin: 0 auto;
+      padding: 0 16px calc(44px + env(safe-area-inset-bottom));
+    }
+
+    /* Ambient full-viewport room photo backdrop */
+    .room-bg-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 0;
+      pointer-events: none;
+      overflow: hidden;
+      background: var(--bg);
+    }
+    .room-bg-img {
+      position: absolute;
+      inset: -20px;
+      width: calc(100% + 40px);
+      height: calc(100% + 40px);
+      object-fit: cover;
+      opacity: 0;
+      filter: blur(22px) saturate(1.08);
+      transform: scale(1.04);
+      transition: opacity 480ms ease;
+    }
+    .room-bg-img.is-visible { opacity: 0.28; }
+    .room-bg-mask {
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(
+        180deg,
+        rgba(9, 13, 18, 0.45) 0%,
+        rgba(9, 13, 18, 0.78) 42%,
+        rgba(9, 13, 18, 0.96) 100%
+      );
+    }
+
+    /* Top bar */
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      min-height: 64px;
+      padding: 12px 0;
+      background: rgba(9, 13, 18, 0.72);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    }
+
+    .brand-lockup { display: flex; align-items: center; gap: 11px; min-width: 0; }
+    .brand-badge {
+      width: 36px; height: 36px; border-radius: 10px;
+      display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
+      background: linear-gradient(145deg, rgba(245, 158, 11, 0.2), rgba(245, 158, 11, 0.08));
+      border: 1px solid rgba(245, 158, 11, 0.28);
+      color: var(--accent);
+    }
+    .topbar-brand {
+      font-size: 17px; font-weight: 700; letter-spacing: -0.02em;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .topbar-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+
+    .btn-ghost {
+      display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+      min-height: 40px; padding: 0 13px; border-radius: var(--radius-sm);
+      border: 1px solid var(--border); background: var(--surface); color: var(--text);
+      font-size: 13px; font-weight: 600; cursor: pointer; white-space: nowrap;
+      transition: background 150ms ease, border-color 150ms ease, transform 120ms ease;
+    }
+    .btn-ghost:hover { background: var(--surface-hover); border-color: var(--border-strong); }
+    .btn-ghost:active { transform: scale(0.98); }
+    .btn-ghost svg { flex-shrink: 0; color: var(--muted); }
+    .btn-ghost:hover svg { color: var(--text); }
+
+    .btn-tuya-connected { border-color: var(--ok-border); color: #a7f3d0; }
+    .btn-tuya-connected svg { color: var(--ok); }
+    .btn-danger-outline { border-color: var(--danger-border); color: #fecaca; background: var(--danger-soft); }
+    .btn-danger-solid {
+      display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+      min-height: 44px; padding: 0 16px; border: 0; border-radius: var(--radius-sm);
+      background: #dc2626; color: #fff; font-size: 14px; font-weight: 700; cursor: pointer;
+    }
+    .btn-danger-solid:hover { background: #ef4444; }
+    .btn-icon { width: 40px; padding: 0; }
+    .btn-ghost:disabled, .btn-primary:disabled, .btn-danger-solid:disabled { opacity: 0.55; cursor: not-allowed; }
+
+    .btn-primary {
+      display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+      min-height: 44px; padding: 0 16px; border: 0; border-radius: var(--radius-sm);
+      background: var(--accent); color: #090d12; font-size: 14px; font-weight: 700; cursor: pointer;
+      transition: background 150ms ease, transform 120ms ease;
+    }
+    .btn-primary:hover { background: var(--accent-hover); }
+    .btn-primary.full { width: 100%; min-height: 50px; margin-top: 18px; font-size: 15px; }
+
+    /* Circular Room Switcher Bar */
+    .rooms-bar {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      overflow-x: auto;
+      padding: 18px 2px 10px;
+      scrollbar-width: none;
+    }
+    .rooms-bar::-webkit-scrollbar { display: none; }
+
+    .room-btn {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 7px;
+      flex-shrink: 0;
+      border: 0;
+      background: transparent;
+      padding: 0;
+      cursor: pointer;
+      min-width: 56px;
+    }
+    .room-circle {
+      width: 50px;
+      height: 50px;
+      border-radius: 50%;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      background: #17212e;
+      border: 1px solid #243244;
+      color: #a6b5c8;
+      transition: background 160ms ease, color 160ms ease, transform 140ms ease, border-color 160ms ease;
+    }
+    .room-btn:hover .room-circle {
+      background: #1e2a3b;
+      color: var(--text);
+      border-color: #34475f;
+    }
+    .room-btn.is-active .room-circle {
+      background: #ffffff;
+      color: #0b111a;
+      border-color: #ffffff;
+      transform: translateY(-1px);
+    }
+    .room-label {
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--muted);
+      white-space: nowrap;
+      max-width: 68px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .room-btn.is-active .room-label {
+      color: var(--text);
+    }
+
+    /* Room Hero Photo Banner */
+    .room-hero {
+      position: relative;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 14px;
+      min-height: 176px;
+      padding: 20px;
+      margin-top: 6px;
+      border-radius: 20px;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      background: #111720;
+      overflow: hidden;
+      box-shadow: 0 18px 40px -22px rgba(0, 0, 0, 0.75);
+    }
+    .room-hero-img {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      opacity: 0;
+      transform: scale(1.01);
+      transition: opacity 480ms ease;
+    }
+    .room-hero-img.is-visible { opacity: 1; }
+    .room-hero-scrim {
+      position: absolute;
+      inset: 0;
+      z-index: 1;
+      pointer-events: none;
+      background:
+        linear-gradient(180deg, rgba(9, 13, 18, 0.12) 0%, rgba(9, 13, 18, 0.42) 48%, rgba(9, 13, 18, 0.88) 100%),
+        linear-gradient(90deg, rgba(9, 13, 18, 0.58) 0%, rgba(9, 13, 18, 0.1) 62%);
+    }
+    .room-hero-left {
+      position: relative;
+      z-index: 2;
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      min-width: 0;
+    }
+    .room-hero-icon {
+      width: 48px; height: 48px; border-radius: 14px;
+      display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
+      background: rgba(9, 13, 18, 0.56);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      color: var(--text);
+    }
+    .room-hero-title {
+      margin: 0;
+      font-size: 21px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      color: #fff;
+      text-shadow: 0 2px 10px rgba(0, 0, 0, 0.55);
+    }
+    .room-hero-meta {
+      margin: 2px 0 0;
+      font-size: 13px;
+      color: rgba(238, 242, 246, 0.84);
+      font-variant-numeric: tabular-nums;
+      text-shadow: 0 1px 6px rgba(0, 0, 0, 0.55);
+    }
+    .room-hero-actions {
+      position: relative;
+      z-index: 2;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .room-hero-actions .btn-ghost {
+      background: rgba(9, 13, 18, 0.62);
+      border-color: rgba(255, 255, 255, 0.22);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      color: #fff;
+    }
+    .room-hero-actions .btn-ghost:hover {
+      background: rgba(15, 23, 34, 0.82);
+      border-color: rgba(255, 255, 255, 0.36);
+    }
+
+    /* Banner */
+    .banner {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      padding: 12px 14px; margin-top: 14px; border-radius: var(--radius-sm);
+      background: var(--danger-soft); border: 1px solid var(--danger-border); color: #fecaca; font-size: 14px;
+    }
+    .banner-text { display: flex; align-items: center; gap: 10px; min-width: 0; }
+    .banner svg { flex-shrink: 0; color: var(--danger); }
+    .banner-retry {
+      flex-shrink: 0; min-height: 36px; padding: 6px 12px; border-radius: 9px;
+      border: 1px solid var(--danger-border); background: rgba(9, 13, 18, 0.35);
+      color: #fecaca; font-size: 13px; font-weight: 600; cursor: pointer;
+    }
+
+    /* Summary Strip */
+    .summary-bar {
+      display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px;
+      margin: 14px 0 4px; padding-bottom: 14px; border-bottom: 1px solid var(--border);
+      font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums;
+    }
+    .summary-item { display: inline-flex; align-items: center; gap: 6px; }
+    .summary-item svg { flex-shrink: 0; color: var(--muted-dim); }
+    .summary-item.is-live { color: #a7f3d0; }
+    .summary-item.is-live svg { color: var(--ok); }
+
+    /* Sections */
+    .section-head {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      margin: 22px 0 12px;
+    }
+    .section-title-group { display: inline-flex; align-items: center; gap: 8px; }
+    .section-title-group svg { color: var(--muted); flex-shrink: 0; }
+    .section-title { margin: 0; font-size: 15px; font-weight: 700; letter-spacing: -0.01em; }
+    .section-meta { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+    /* Devices Grid */
+    .devices-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 12px;
+    }
+    @media (min-width: 580px) {
+      .devices-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+
+    .device-card {
+      position: relative;
+      display: flex; flex-direction: column; gap: 16px;
+      padding: 16px 16px 14px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      transition: border-color 180ms ease, background 180ms ease;
+    }
+    .device-card:hover { background: var(--surface-elevated); border-color: var(--border-strong); }
+    .device-card.is-on {
+      border-color: var(--card-border, rgba(245, 158, 11, 0.44));
+      background: linear-gradient(145deg, var(--card-soft, rgba(245, 158, 11, 0.12)), var(--surface) 64%);
+    }
+    .device-card.is-offline { opacity: 0.7; }
+
+    .device-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+    .device-identity { display: flex; align-items: center; gap: 12px; min-width: 0; }
+
+    .device-icon {
+      width: 56px; height: 56px; border-radius: 15px;
+      display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
+      background: #141d28; border: 1px solid var(--border);
+    }
+    .device-card.is-on .device-icon {
+      background: rgba(9, 13, 18, 0.45);
+      border-color: var(--card-border, rgba(245, 158, 11, 0.35));
+    }
+
+    .device-name {
+      margin: 0; font-size: 16px; font-weight: 700; letter-spacing: -0.01em;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .device-meta {
+      margin: 3px 0 0; font-size: 12.5px; color: var(--muted);
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+
+    .device-bottom {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      padding-top: 11px; border-top: 1px solid rgba(255, 255, 255, 0.06);
+    }
+    .device-state-label {
+      display: inline-flex; align-items: center; gap: 6px;
+      font-size: 13px; font-weight: 600; color: var(--muted);
+    }
+    .device-card.is-on .device-state-label { color: var(--card-accent, var(--accent)); }
+    .device-card.is-offline .device-state-label { color: var(--danger); }
+
+    .card-actions { display: inline-flex; align-items: center; gap: 4px; }
+    .icon-action {
+      width: 34px; height: 34px; border-radius: 9px;
+      border: 1px solid transparent; background: transparent; color: var(--muted-dim);
+      display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
+    }
+    .icon-action:hover { background: #1b2533; border-color: var(--border); color: var(--text); }
+    .icon-action.is-delete:hover { background: var(--danger-soft); border-color: var(--danger-border); color: var(--danger); }
+
+    /* Toggle Switch */
+    .switch-btn {
+      position: relative; display: inline-flex; align-items: center; justify-content: center;
+      min-width: 60px; min-height: 44px; padding: 0; border: 0; background: transparent;
+      cursor: pointer; flex-shrink: 0;
+    }
+    .switch-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+    .switch-track {
+      position: relative; width: 56px; height: 32px; border-radius: 999px;
+      background: #222d3d; border: 1px solid #2e3d52;
+      transition: background 180ms ease, border-color 180ms ease;
+    }
+    .switch-thumb {
+      position: absolute; top: 3px; left: 3px; width: 24px; height: 24px; border-radius: 50%;
+      display: inline-flex; align-items: center; justify-content: center;
+      background: #cbd5e1; color: #090d12;
+      transition: transform 190ms cubic-bezier(0.16, 1, 0.3, 1), background 180ms ease;
+    }
+    .switch-btn[aria-checked="true"] .switch-track {
+      background: var(--card-accent, var(--accent));
+      border-color: var(--card-accent, var(--accent));
+    }
+    .switch-btn[aria-checked="true"] .switch-thumb {
+      transform: translateX(24px);
+      background: #090d12;
+      color: var(--card-accent, var(--accent));
+    }
+
+    /* Login */
+    .login-wrap { min-height: 100dvh; display: flex; align-items: center; justify-content: center; padding: 24px 16px; }
+    .login-card {
+      width: 100%; max-width: 400px;
+      background: linear-gradient(180deg, #131a24, var(--surface));
+      border: 1px solid var(--border); border-radius: 20px; padding: 32px 26px 28px;
+    }
+    .brand-mark {
+      display: inline-flex; align-items: center; justify-content: center;
+      width: 52px; height: 52px; border-radius: 14px;
+      background: linear-gradient(145deg, rgba(245, 158, 11, 0.2), rgba(245, 158, 11, 0.06));
+      border: 1px solid rgba(245, 158, 11, 0.3); color: var(--accent); margin-bottom: 18px;
+    }
+    .login-title { margin: 0 0 6px; font-size: 24px; font-weight: 700; letter-spacing: -0.02em; }
+    .login-sub { margin: 0 0 24px; font-size: 14px; color: var(--muted); }
+    .field-label { display: block; margin-bottom: 7px; font-size: 13px; font-weight: 600; color: var(--muted); }
+    .pw-group { position: relative; display: flex; align-items: center; }
+    .pw-prefix { position: absolute; left: 14px; display: inline-flex; color: var(--muted-dim); pointer-events: none; }
+    .input {
+      width: 100%; min-height: 46px; padding: 10px 14px; border-radius: var(--radius-sm);
+      border: 1px solid var(--border); background: var(--bg); color: var(--text); font-size: 15px;
+    }
+    .input-pw { min-height: 50px; padding-left: 44px; padding-right: 48px; font-size: 16px; }
+    .input::placeholder { color: var(--muted-dim); }
+    .input:focus { border-color: var(--accent); outline: none; }
+    .pw-toggle {
+      position: absolute; right: 4px; width: 42px; height: 42px;
+      display: inline-flex; align-items: center; justify-content: center;
+      border: 0; border-radius: 9px; background: transparent; color: var(--muted); cursor: pointer;
+    }
+    .inline-error {
+      display: flex; align-items: center; gap: 9px; margin-top: 12px; padding: 10px 12px;
+      border-radius: var(--radius-sm); background: var(--danger-soft);
+      border: 1px solid var(--danger-border); color: #fecaca; font-size: 13px;
+    }
+    .inline-note {
+      padding: 11px 13px; border-radius: var(--radius-sm); background: #141c27;
+      border: 1px solid var(--border); color: var(--muted); font-size: 13px;
+    }
+
+    /* Events */
+    .events-box {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: var(--radius); overflow: hidden;
+    }
+    .event-row {
+      display: flex; align-items: flex-start; gap: 12px;
+      padding: 13px 16px; border-bottom: 1px solid var(--border);
+    }
+    .event-row:last-child { border-bottom: 0; }
+    .event-icon {
+      width: 34px; height: 34px; border-radius: 9px;
+      display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
+      margin-top: 1px; background: #17202c; color: var(--muted);
+    }
+    .event-icon.is-on { background: rgba(245, 158, 11, 0.14); color: var(--accent); }
+    .event-icon.is-sensor { background: rgba(56, 189, 248, 0.14); color: #38bdf8; }
+    .event-icon.is-tuya { background: var(--ok-soft); color: var(--ok); }
+    .event-body { flex: 1; min-width: 0; display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+    .event-main { min-width: 0; }
+    .event-title { margin: 0; font-size: 14px; font-weight: 600; word-break: break-word; }
+    .event-meta { margin: 3px 0 0; font-size: 12px; color: var(--muted); word-break: break-word; }
+    .event-time {
+      flex-shrink: 0; font-family: var(--font-mono); font-size: 11px; color: var(--muted);
+      font-variant-numeric: tabular-nums; white-space: nowrap; padding-top: 2px;
+    }
+    .event-snap-btn {
+      display: inline-block; margin-top: 8px; padding: 0; border: 1px solid var(--border-strong);
+      border-radius: 10px; overflow: hidden; background: #090d12; cursor: pointer;
+      transition: border-color 150ms ease, transform 150ms ease;
+    }
+    .event-snap-btn:hover { border-color: var(--accent); transform: scale(1.015); }
+    .event-snap-img { display: block; width: 148px; max-width: 100%; height: 84px; object-fit: cover; }
+    .snap-modal-img {
+      display: block; width: 100%; max-height: 70dvh; object-fit: contain;
+      border-radius: 12px; background: #090d12; border: 1px solid var(--border);
+    }
+    .empty-state {
+      display: flex; flex-direction: column; align-items: center; gap: 10px;
+      padding: 32px 16px; text-align: center; font-size: 14px; color: var(--muted);
+    }
+
+    /* Modals & Pickers */
+    .modal-backdrop {
+      position: fixed; inset: 0; z-index: 50;
+      display: flex; align-items: center; justify-content: center; padding: 16px;
+      background: rgba(5, 8, 12, 0.78); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+    }
+    .modal-card {
+      width: 100%; max-width: 470px; max-height: 90dvh; overflow-y: auto;
+      background: #111720; border: 1px solid var(--border-strong);
+      border-radius: 18px; padding: 22px;
+    }
+    .modal-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
+    .modal-title { margin: 0; font-size: 17px; font-weight: 700; }
+    .modal-footer { display: flex; align-items: center; justify-content: flex-end; gap: 10px; margin-top: 20px; }
+    .field-stack { display: flex; flex-direction: column; gap: 14px; }
+
+    .room-presets { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+    .preset-btn {
+      padding: 6px 11px; border-radius: 9px; border: 1px solid var(--border);
+      background: #151d28; color: var(--muted); font-size: 12px; font-weight: 600; cursor: pointer;
+    }
+    .preset-btn:hover { color: var(--text); border-color: var(--border-strong); }
+    .preset-btn.is-selected { background: #ffffff; color: #090d12; border-color: #ffffff; }
+
+    .kind-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+    }
+    @media (min-width: 460px) {
+      .kind-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    }
+    .kind-btn {
+      display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px;
+      padding: 10px 6px; border-radius: 12px; border: 1px solid var(--border);
+      background: #0d131b; color: var(--muted); font-size: 11.5px; font-weight: 600; cursor: pointer;
+      text-align: center;
+    }
+    .kind-btn:hover { border-color: var(--border-strong); color: var(--text); }
+    .kind-btn.is-selected {
+      border-color: var(--accent);
+      background: rgba(245, 158, 11, 0.12);
+      color: var(--text);
+    }
+
+    .kv-list { margin: 0; border: 1px solid var(--border); border-radius: var(--radius-sm); overflow: hidden; }
+    .kv-row { display: flex; justify-content: space-between; gap: 12px; padding: 10px 13px; border-bottom: 1px solid var(--border); font-size: 13px; }
+    .kv-row:last-child { border-bottom: 0; }
+    .kv-key { color: var(--muted); }
+    .kv-val { font-family: var(--font-mono); font-size: 12px; color: var(--text); text-align: right; word-break: break-all; }
+
+    .qr-box {
+      display: flex; flex-direction: column; align-items: center; gap: 12px;
+      margin-top: 16px; padding: 18px; border-radius: var(--radius-sm);
+      border: 1px solid var(--border); background: #0d131b; text-align: center;
+    }
+    .qr-frame { padding: 12px; border-radius: 12px; background: #ffffff; }
+    .qr-frame img { display: block; width: 196px; height: 196px; }
+    .qr-payload-text {
+      width: 100%; padding: 8px 10px; border-radius: 8px; background: var(--bg);
+      border: 1px solid var(--border); font-family: var(--font-mono); font-size: 11px; color: var(--muted); word-break: break-all;
+    }
+    .btn-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+
+    .boot-wrap {
+      min-height: 100dvh; display: flex; flex-direction: column; align-items: center; justify-content: center;
+      gap: 14px; padding: 24px; font-size: 14px; color: var(--muted);
+    }
+    .boot-spinner { color: var(--accent); animation: spin 1s linear infinite; }
+
+    @keyframes spin { to { transform: rotate(360deg); } }
+    @keyframes fan-spin { to { transform: rotate(360deg); } }
+    @keyframes drum-spin { to { transform: rotate(360deg); } }
+    @keyframes breeze-float {
+      0%, 100% { transform: translateY(0px); opacity: 0.45; }
+      50% { transform: translateY(2.5px); opacity: 1; }
+    }
+    @keyframes spray-pulse {
+      0%, 100% { opacity: 0.35; transform: translateY(1px); }
+      50% { opacity: 1; transform: translateY(-1.5px); }
+    }
+
+    .anim-fan { animation: fan-spin 1.8s linear infinite; transform-box: fill-box; transform-origin: center; }
+    .anim-drum { animation: drum-spin 2.8s linear infinite; transform-box: fill-box; transform-origin: center; }
+    .anim-breeze { animation: breeze-float 1.8s ease-in-out infinite; }
+    .anim-spray { animation: spray-pulse 1.2s ease-in-out infinite; }
+    .spinning svg { animation: spin 0.8s linear infinite; }
+
+    @media (max-width: 480px) {
+      .hide-sm { display: none; }
+      .btn-compact { width: 40px; padding: 0; }
+      .room-circle { width: 46px; height: 46px; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .switch-thumb, .switch-track, .device-card, .room-circle, .room-hero-img, .room-bg-img { transition: none; }
+      .spinning svg, .boot-spinner, .anim-fan, .anim-drum, .anim-breeze, .anim-spray { animation: none; }
+    }
+  </style>
+</head>
+<body>
+  <div id="roomBgBackdrop" class="room-bg-backdrop" aria-hidden="true">
+    <img id="roomBgImgA" class="room-bg-img is-visible" src="rooms/all.jpg" alt="" />
+    <img id="roomBgImgB" class="room-bg-img" alt="" />
+    <div class="room-bg-mask"></div>
+  </div>
+  <div id="bootView" class="boot-wrap">
+    <svg class="boot-spinner" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M21 12a9 9 0 1 1-6.219-8.56" />
+    </svg>
+    <span>Đang kết nối tới Quản Gia Nhà...</span>
+  </div>
+
+  <!-- Màn hình đăng nhập -->
+  <main id="loginView" class="login-wrap hidden">
+    <section class="login-card" aria-labelledby="loginHeading">
+      <div class="brand-mark" aria-hidden="true">
+        <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M3 10.5 12 3l9 7.5" />
+          <path d="M5 9.5V19a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9.5" />
+          <path d="M12 11.5v4" />
+          <path d="M9.6 13.1a3.5 3.5 0 1 0 4.8 0" />
+        </svg>
+      </div>
+      <h1 id="loginHeading" class="login-title">Quản Gia Nhà</h1>
+      <p class="login-sub">Nhập mật khẩu để điều khiển thiết bị theo từng khu vực.</p>
+
+      <form id="loginForm" autocomplete="off">
+        <label for="passwordInput" class="field-label">Mật khẩu truy cập</label>
+        <div class="pw-group">
+          <span class="pw-prefix" aria-hidden="true">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+              <rect width="18" height="11" x="3" y="11" rx="2" ry="2" />
+              <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+            </svg>
+          </span>
+          <input id="passwordInput" class="input input-pw" type="password" name="password" placeholder="Nhập mật khẩu" autocomplete="current-password" required />
+          <button id="togglePasswordBtn" class="pw-toggle" type="button" aria-label="Hiện mật khẩu" aria-pressed="false">
+            <svg id="eyeIcon" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0" />
+              <circle cx="12" cy="12" r="3" />
+            </svg>
+          </button>
+        </div>
+        <button id="loginSubmitBtn" class="btn-primary full" type="submit">
+          <span id="loginSubmitLabel">Đăng nhập</span>
+        </button>
+      </form>
+
+      <div id="loginError" class="inline-error hidden" role="alert">
+        <span id="loginErrorMsg"></span>
+      </div>
+    </section>
+  </main>
+
+  <!-- Giao diện chính -->
+  <div id="appView" class="shell hidden">
+    <header class="topbar">
+      <div class="brand-lockup">
+        <div class="brand-badge" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 10.5 12 3l9 7.5" />
+            <path d="M5 9.5V19a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9.5" />
+            <path d="M12 11.5v4" />
+            <path d="M9.6 13.1a3.5 3.5 0 1 0 4.8 0" />
+          </svg>
+        </div>
+        <div class="topbar-brand">Quản Gia Nhà</div>
+      </div>
+
+      <div class="topbar-actions">
+        <button id="addDeviceBtn" class="btn-ghost" type="button" aria-label="Thêm thiết bị">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M5 12h14M12 5v14" />
+          </svg>
+          <span class="hide-sm">Thêm</span>
+        </button>
+
+        <button id="tuyaBtn" class="btn-ghost" type="button" aria-label="Kết nối Tuya SDK">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z" />
+          </svg>
+          <span id="tuyaBtnLabel">Tuya</span>
+        </button>
+
+        <button id="refreshBtn" class="btn-ghost btn-icon" type="button" aria-label="Làm mới trạng thái" title="Làm mới">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+            <path d="M21 3v6h-6" />
+          </svg>
+        </button>
+
+        <button id="logoutBtn" class="btn-ghost btn-compact" type="button" aria-label="Đăng xuất">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+            <polyline points="16 17 21 12 16 7" />
+            <line x1="21" x2="9" y1="12" y2="12" />
+          </svg>
+          <span class="hide-sm">Đăng xuất</span>
+        </button>
+      </div>
+    </header>
+
+    <div id="errorBanner" class="banner hidden" role="alert">
+      <div class="banner-text">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z" />
+          <path d="M12 9v4M12 17h.01" />
+        </svg>
+        <span id="errorBannerMsg"></span>
+      </div>
+      <button id="retryBtn" class="banner-retry" type="button">Thử lại</button>
+    </div>
+
+    <!-- Thanh chọn khu vực hình tròn -->
+    <nav id="roomsBar" class="rooms-bar" aria-label="Chọn khu vực"></nav>
+
+    <!-- Thẻ khu vực đang chọn với ảnh nền thay đổi theo phòng -->
+    <section id="roomHero" class="room-hero" aria-live="polite">
+      <img id="roomHeroImgA" class="room-hero-img is-visible" src="rooms/all.jpg" alt="" />
+      <img id="roomHeroImgB" class="room-hero-img" alt="" />
+      <div class="room-hero-scrim" aria-hidden="true"></div>
+      <div class="room-hero-left">
+        <div id="roomHeroIcon" class="room-hero-icon" aria-hidden="true"></div>
+        <div style="min-width:0;">
+          <h1 id="roomHeroTitle" class="room-hero-title">Tất cả khu vực</h1>
+          <p id="roomHeroMeta" class="room-hero-meta">0 đang bật · 0 thiết bị</p>
+        </div>
+      </div>
+      <div class="room-hero-actions">
+        <button id="heroAddBtn" class="btn-ghost" type="button">+ Thêm thiết bị</button>
+      </div>
+    </section>
+
+    <div class="summary-bar">
+      <span id="liveStatusItem" class="summary-item">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M4.9 19.1C1 15.2 1 8.8 4.9 4.9M7.8 16.2c-2.3-2.3-2.3-6.1 0-8.5" />
+          <circle cx="12" cy="12" r="2" />
+          <path d="M16.2 7.8c2.3 2.3 2.3 6.1 0 8.5M19.1 4.9C23 8.8 23 15.1 19.1 19" />
+        </svg>
+        <span id="liveStatusText">Đang kết nối realtime...</span>
+      </span>
+      <span class="summary-item">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="9" />
+          <polyline points="12 7 12 12 15 14" />
+        </svg>
+        <span id="summaryUpdated">Chưa cập nhật</span>
+      </span>
+    </div>
+
+    <section aria-labelledby="devicesHeading">
+      <div class="section-head">
+        <div class="section-title-group">
+          <h2 id="devicesHeading" class="section-title">Thiết bị</h2>
+        </div>
+        <span id="devicesSectionMeta" class="section-meta"></span>
+      </div>
+      <div id="devicesGrid" class="devices-grid"></div>
+    </section>
+
+    <section aria-labelledby="eventsHeading">
+      <div class="section-head">
+        <div class="section-title-group">
+          <h2 id="eventsHeading" class="section-title">Hoạt động gần nhất</h2>
+        </div>
+        <span id="eventsCount" class="section-meta"></span>
+      </div>
+      <div id="eventsBox" class="events-box"></div>
+    </section>
+  </div>
+
+  <!-- Modal Thêm thiết bị -->
+  <div id="addModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="addTitle">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2 id="addTitle" class="modal-title">Thêm thiết bị thông minh</h2>
+        <button id="addCloseBtn" class="icon-action" type="button" aria-label="Đóng">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12" /></svg>
+        </button>
+      </div>
+      <form id="addForm" class="field-stack">
+        <div>
+          <label for="addNameInput" class="field-label">Tên thiết bị</label>
+          <input id="addNameInput" class="input" maxlength="80" required placeholder="Ví dụ: Máy giặt cửa trước" />
+        </div>
+        <div>
+          <label for="addRoomInput" class="field-label">Khu vực</label>
+          <div id="addRoomPresets" class="room-presets"></div>
+          <input id="addRoomInput" class="input" maxlength="60" placeholder="Hoặc nhập tên khu vực khác" />
+        </div>
+        <div>
+          <span class="field-label">Chọn biểu tượng sản phẩm</span>
+          <div id="addKindGrid" class="kind-grid"></div>
+        </div>
+        <div id="addError" class="inline-error hidden" role="alert"><span id="addErrorMsg"></span></div>
+        <div class="modal-footer">
+          <button id="addCancelBtn" class="btn-ghost" type="button">Hủy</button>
+          <button id="addSaveBtn" class="btn-primary" type="submit">Thêm thiết bị</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal Đổi tên / Chỉnh sửa -->
+  <div id="renameModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="renameTitle">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2 id="renameTitle" class="modal-title">Chỉnh sửa thiết bị</h2>
+        <button id="renameCloseBtn" class="icon-action" type="button" aria-label="Đóng">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12" /></svg>
+        </button>
+      </div>
+      <form id="renameForm" class="field-stack">
+        <div>
+          <label for="renameNameInput" class="field-label">Tên thiết bị</label>
+          <input id="renameNameInput" class="input" maxlength="80" required />
+        </div>
+        <div>
+          <label for="renameRoomInput" class="field-label">Khu vực</label>
+          <div id="renameRoomPresets" class="room-presets"></div>
+          <input id="renameRoomInput" class="input" maxlength="60" />
+        </div>
+        <div>
+          <span class="field-label">Biểu tượng sản phẩm</span>
+          <div id="renameKindGrid" class="kind-grid"></div>
+        </div>
+        <div id="renameError" class="inline-error hidden" role="alert"><span id="renameErrorMsg"></span></div>
+        <div class="modal-footer">
+          <button id="renameCancelBtn" class="btn-ghost" type="button">Hủy</button>
+          <button id="renameSaveBtn" class="btn-primary" type="submit">Lưu thay đổi</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal Xem ảnh camera -->
+  <div id="snapshotModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="snapshotTitle">
+    <div class="modal-card" style="max-width:680px;">
+      <div class="modal-head">
+        <h2 id="snapshotTitle" class="modal-title">Ảnh chụp từ camera</h2>
+        <button id="snapshotCloseBtn" class="icon-action" type="button" aria-label="Đóng">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12" /></svg>
+        </button>
+      </div>
+      <img id="snapshotFullImg" class="snap-modal-img" alt="Ảnh chụp từ camera" />
+      <p id="snapshotMeta" style="margin:10px 0 0;font-size:13px;color:var(--muted);"></p>
+    </div>
+  </div>
+
+  <!-- Modal Xóa thiết bị -->
+  <div id="deleteModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="deleteTitle">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2 id="deleteTitle" class="modal-title">Xóa thiết bị</h2>
+        <button id="deleteCloseBtn" class="icon-action" type="button" aria-label="Đóng">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12" /></svg>
+        </button>
+      </div>
+      <p id="deleteDesc" style="margin:0;font-size:14px;color:var(--muted);"></p>
+      <div id="deleteError" class="inline-error hidden" role="alert"><span id="deleteErrorMsg"></span></div>
+      <div class="modal-footer">
+        <button id="deleteCancelBtn" class="btn-ghost" type="button">Hủy</button>
+        <button id="deleteConfirmBtn" class="btn-danger-solid" type="button">Xóa thiết bị</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal Tuya Device Sharing SDK -->
+  <div id="tuyaModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="tuyaModalTitle">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2 id="tuyaModalTitle" class="modal-title">Tuya Device Sharing SDK</h2>
+        <button id="tuyaCloseBtn" class="icon-action" type="button" aria-label="Đóng">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12" /></svg>
+        </button>
+      </div>
+
+      <div id="tuyaSdkMissing" class="inline-note hidden">
+        Backend chưa cài đặt gói <strong>tuya-device-sharing-sdk</strong>. Trên VPS Ubuntu, hãy chạy:
+        <br /><code style="font-family:var(--font-mono);color:var(--text);">/opt/quangia/venv/bin/pip install -r /opt/quangia/requirements.txt</code>
+        rồi khởi động lại dịch vụ <code style="font-family:var(--font-mono);color:var(--text);">sudo systemctl restart quangia</code>.
+      </div>
+
+      <div id="tuyaConnectedPanel" class="hidden">
+        <dl class="kv-list">
+          <div class="kv-row"><dt class="kv-key">Trạng thái</dt><dd class="kv-val" style="color:var(--ok);">Đã kết nối</dd></div>
+          <div class="kv-row"><dt class="kv-key">User Code</dt><dd id="tuyaUserMasked" class="kv-val">-</dd></div>
+          <div class="kv-row"><dt class="kv-key">MQTT Realtime</dt><dd id="tuyaMqState" class="kv-val">-</dd></div>
+          <div class="kv-row"><dt class="kv-key">Thiết bị Tuya</dt><dd id="tuyaDevCount" class="kv-val">0</dd></div>
+          <div class="kv-row"><dt class="kv-key">Endpoint</dt><dd id="tuyaEndpoint" class="kv-val">-</dd></div>
+          <div class="kv-row"><dt class="kv-key">Đã ẩn</dt><dd id="tuyaHiddenCount" class="kv-val">0</dd></div>
+        </dl>
+        <div class="btn-row">
+          <button id="tuyaSyncBtn" class="btn-primary" type="button" style="flex:1;">Đồng bộ ngay</button>
+          <button id="tuyaRestoreBtn" class="btn-ghost hidden" type="button">Hiện lại đã ẩn</button>
+          <button id="tuyaDisconnectBtn" class="btn-ghost btn-danger-outline" type="button">Ngắt kết nối</button>
+        </div>
+      </div>
+
+      <div id="tuyaLoginPanel" class="hidden">
+        <p style="margin:0 0 14px;font-size:13px;color:var(--muted);">
+          Mở app <strong>Smart Life</strong> hoặc <strong>Tuya Smart</strong> → Tôi → Cài đặt → Tài khoản &amp; Bảo mật → chép <strong>User Code</strong> rồi tạo mã QR để quét.
+        </p>
+        <form id="tuyaQrForm" class="field-stack">
+          <div>
+            <label for="tuyaUserCodeInput" class="field-label">User Code Tuya / Smart Life</label>
+            <input id="tuyaUserCodeInput" class="input" maxlength="64" required placeholder="Nhập User Code của bạn" />
+          </div>
+          <button id="tuyaStartQrBtn" class="btn-primary" type="submit">Tạo mã QR đăng nhập</button>
+        </form>
+        <div id="tuyaQrBox" class="qr-box hidden">
+          <div id="tuyaQrFrame" class="qr-frame hidden">
+            <img id="tuyaQrImg" alt="Mã QR đăng nhập Tuya" />
+          </div>
+          <div id="tuyaQrPayloadText" class="qr-payload-text hidden"></div>
+          <div id="tuyaQrStatus" style="font-size:13px;color:var(--muted);">Đang chờ bạn quét mã QR trên điện thoại...</div>
+          <button id="tuyaCancelQrBtn" class="btn-ghost" type="button">Hủy mã QR</button>
+        </div>
+      </div>
+
+      <div id="tuyaError" class="inline-error hidden" role="alert"><span id="tuyaErrorMsg"></span></div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      "use strict";
+
+      const FALLBACK_POLL_MS = 15000;
+      const REQUEST_TIMEOUT_MS = 10000;
+      const SVG_NS = "http://www.w3.org/2000/svg";
+
+      const KIND_META = {
+        light:       { label: "Đèn chiếu sáng",   accent: "#f59e0b", soft: "rgba(245,158,11,0.13)", border: "rgba(245,158,11,0.44)" },
+        lamp_garden: { label: "Đèn sân vườn",     accent: "#fbbf24", soft: "rgba(251,191,36,0.13)", border: "rgba(251,191,36,0.44)" },
+        fan:         { label: "Quạt",             accent: "#38bdf8", soft: "rgba(56,189,248,0.13)", border: "rgba(56,189,248,0.44)" },
+        washer:      { label: "Máy giặt",         accent: "#60a5fa", soft: "rgba(96,165,250,0.13)", border: "rgba(96,165,250,0.44)" },
+        tv:          { label: "Tivi",             accent: "#a78bfa", soft: "rgba(167,139,250,0.13)", border: "rgba(167,139,250,0.44)" },
+        ac:          { label: "Điều hòa",         accent: "#22d3ee", soft: "rgba(34,211,238,0.13)", border: "rgba(34,211,238,0.44)" },
+        heater:      { label: "Bình nóng lạnh",   accent: "#fb7185", soft: "rgba(251,113,133,0.13)", border: "rgba(251,113,133,0.44)" },
+        sprinkler:   { label: "Vòi tưới cây",     accent: "#34d399", soft: "rgba(52,211,153,0.13)", border: "rgba(52,211,153,0.44)" },
+        rice_cooker: { label: "Nồi cơm điện",     accent: "#fb923c", soft: "rgba(251,146,60,0.13)", border: "rgba(251,146,60,0.44)" },
+        switch:      { label: "Ổ cắm / Công tắc", accent: "#34d399", soft: "rgba(52,211,153,0.13)", border: "rgba(52,211,153,0.44)" }
+      };
+      const KIND_KEYS = Object.keys(KIND_META);
+
+      const ROOM_PRESETS = [
+        { id: "Tất cả",      short: "Tất cả", icon: "home",    glow: "rgba(245,158,11,0.14)", accent: "#f59e0b", image: "rooms/all.jpg" },
+        { id: "Phòng khách", short: "Khách",  icon: "sofa",    glow: "rgba(245,158,11,0.16)", accent: "#f59e0b", image: "rooms/living.jpg" },
+        { id: "Nhà bếp",     short: "Bếp",    icon: "chef",    glow: "rgba(251,146,60,0.16)", accent: "#fb923c", image: "rooms/kitchen.jpg" },
+        { id: "Phòng tắm",   short: "Tắm",    icon: "bath",    glow: "rgba(56,189,248,0.16)", accent: "#38bdf8", image: "rooms/bathroom.jpg" },
+        { id: "Phòng ngủ",   short: "Ngủ",    icon: "bed",     glow: "rgba(167,139,250,0.16)", accent: "#a78bfa", image: "rooms/bedroom.jpg" },
+        { id: "Sân vườn",    short: "Vườn",   icon: "tree",    glow: "rgba(52,211,153,0.16)", accent: "#34d399", image: "rooms/garden.jpg" }
+      ];
+
+      // DOM refs
+      const bootView = document.getElementById("bootView");
+      const loginView = document.getElementById("loginView");
+      const appView = document.getElementById("appView");
+      const loginForm = document.getElementById("loginForm");
+      const passwordInput = document.getElementById("passwordInput");
+      const togglePasswordBtn = document.getElementById("togglePasswordBtn");
+      const eyeIcon = document.getElementById("eyeIcon");
+      const loginSubmitBtn = document.getElementById("loginSubmitBtn");
+      const loginSubmitLabel = document.getElementById("loginSubmitLabel");
+      const loginError = document.getElementById("loginError");
+      const loginErrorMsg = document.getElementById("loginErrorMsg");
+
+      const addDeviceBtn = document.getElementById("addDeviceBtn");
+      const heroAddBtn = document.getElementById("heroAddBtn");
+      const tuyaBtn = document.getElementById("tuyaBtn");
+      const tuyaBtnLabel = document.getElementById("tuyaBtnLabel");
+      const refreshBtn = document.getElementById("refreshBtn");
+      const logoutBtn = document.getElementById("logoutBtn");
+      const errorBanner = document.getElementById("errorBanner");
+      const errorBannerMsg = document.getElementById("errorBannerMsg");
+      const retryBtn = document.getElementById("retryBtn");
+
+      const roomsBar = document.getElementById("roomsBar");
+      const roomHero = document.getElementById("roomHero");
+      const roomHeroImgA = document.getElementById("roomHeroImgA");
+      const roomHeroImgB = document.getElementById("roomHeroImgB");
+      const roomBgImgA = document.getElementById("roomBgImgA");
+      const roomBgImgB = document.getElementById("roomBgImgB");
+      const roomHeroIcon = document.getElementById("roomHeroIcon");
+      const roomHeroTitle = document.getElementById("roomHeroTitle");
+      const roomHeroMeta = document.getElementById("roomHeroMeta");
+      let activeBgSlot = "A";
+      let currentBgUrl = "rooms/all.jpg";
+      const liveStatusItem = document.getElementById("liveStatusItem");
+      const liveStatusText = document.getElementById("liveStatusText");
+      const summaryUpdated = document.getElementById("summaryUpdated");
+      const devicesSectionMeta = document.getElementById("devicesSectionMeta");
+      const devicesGrid = document.getElementById("devicesGrid");
+      const eventsBox = document.getElementById("eventsBox");
+      const eventsCount = document.getElementById("eventsCount");
+
+      // Add modal
+      const addModal = document.getElementById("addModal");
+      const addForm = document.getElementById("addForm");
+      const addNameInput = document.getElementById("addNameInput");
+      const addRoomInput = document.getElementById("addRoomInput");
+      const addRoomPresets = document.getElementById("addRoomPresets");
+      const addKindGrid = document.getElementById("addKindGrid");
+      const addError = document.getElementById("addError");
+      const addErrorMsg = document.getElementById("addErrorMsg");
+      const addSaveBtn = document.getElementById("addSaveBtn");
+
+      // Rename modal
+      const renameModal = document.getElementById("renameModal");
+      const renameForm = document.getElementById("renameForm");
+      const renameNameInput = document.getElementById("renameNameInput");
+      const renameRoomInput = document.getElementById("renameRoomInput");
+      const renameRoomPresets = document.getElementById("renameRoomPresets");
+      const renameKindGrid = document.getElementById("renameKindGrid");
+      const renameError = document.getElementById("renameError");
+      const renameErrorMsg = document.getElementById("renameErrorMsg");
+      const renameSaveBtn = document.getElementById("renameSaveBtn");
+
+      // Delete modal
+      const deleteModal = document.getElementById("deleteModal");
+      const deleteDesc = document.getElementById("deleteDesc");
+      const deleteError = document.getElementById("deleteError");
+      const deleteErrorMsg = document.getElementById("deleteErrorMsg");
+      const deleteConfirmBtn = document.getElementById("deleteConfirmBtn");
+
+      // Snapshot lightbox modal
+      const snapshotModal = document.getElementById("snapshotModal");
+      const snapshotTitle = document.getElementById("snapshotTitle");
+      const snapshotFullImg = document.getElementById("snapshotFullImg");
+      const snapshotMeta = document.getElementById("snapshotMeta");
+      const SNAPSHOT_REL_RE = /^api\/snapshots\/[A-Za-z0-9_-]{8,80}\.jpg$/;
+
+      // Tuya modal
+      const tuyaModal = document.getElementById("tuyaModal");
+      const tuyaSdkMissing = document.getElementById("tuyaSdkMissing");
+      const tuyaConnectedPanel = document.getElementById("tuyaConnectedPanel");
+      const tuyaLoginPanel = document.getElementById("tuyaLoginPanel");
+      const tuyaUserMasked = document.getElementById("tuyaUserMasked");
+      const tuyaMqState = document.getElementById("tuyaMqState");
+      const tuyaDevCount = document.getElementById("tuyaDevCount");
+      const tuyaEndpoint = document.getElementById("tuyaEndpoint");
+      const tuyaHiddenCount = document.getElementById("tuyaHiddenCount");
+      const tuyaSyncBtn = document.getElementById("tuyaSyncBtn");
+      const tuyaRestoreBtn = document.getElementById("tuyaRestoreBtn");
+      const tuyaDisconnectBtn = document.getElementById("tuyaDisconnectBtn");
+      const tuyaQrForm = document.getElementById("tuyaQrForm");
+      const tuyaUserCodeInput = document.getElementById("tuyaUserCodeInput");
+      const tuyaStartQrBtn = document.getElementById("tuyaStartQrBtn");
+      const tuyaQrBox = document.getElementById("tuyaQrBox");
+      const tuyaQrFrame = document.getElementById("tuyaQrFrame");
+      const tuyaQrImg = document.getElementById("tuyaQrImg");
+      const tuyaQrPayloadText = document.getElementById("tuyaQrPayloadText");
+      const tuyaQrStatus = document.getElementById("tuyaQrStatus");
+      const tuyaCancelQrBtn = document.getElementById("tuyaCancelQrBtn");
+      const tuyaError = document.getElementById("tuyaError");
+      const tuyaErrorMsg = document.getElementById("tuyaErrorMsg");
+
+      let allDevices = [];
+      let selectedRoom = "Tất cả";
+      let addSelectedKind = "light";
+      let renameSelectedKind = "light";
+      let eventSource = null;
+      let fallbackTimer = null;
+      let qrPollTimer = null;
+      let activeQrToken = "";
+      let activeQrUserCode = "";
+      let isLoggedIn = false;
+      let isFetchingState = false;
+      let currentTuyaStatus = { sdk_installed: false, connected: false, hidden_count: 0 };
+      let editingDevice = null;
+      let deletingDevice = null;
+      const busyDeviceIds = new Set();
+
+      function svgEl(tag, attrs) {
+        const el = document.createElementNS(SVG_NS, tag);
+        if (attrs) {
+          Object.keys(attrs).forEach(function (k) { el.setAttribute(k, String(attrs[k])); });
+        }
+        return el;
+      }
+
+      function makeIcon(size, strokeWidth) {
+        return svgEl("svg", {
+          width: size, height: size, viewBox: "0 0 24 24", fill: "none",
+          stroke: "currentColor", "stroke-width": strokeWidth || 1.9,
+          "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true"
+        });
+      }
+
+      function createRoomIcon(iconKey, size) {
+        const svg = makeIcon(size || 22, 1.9);
+        if (iconKey === "home") {
+          svg.appendChild(svgEl("path", { d: "M3 10.5 12 3l9 7.5" }));
+          svg.appendChild(svgEl("path", { d: "M5 9.5V19a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9.5" }));
+          svg.appendChild(svgEl("path", { d: "M9 21v-6h6v6" }));
+        } else if (iconKey === "chef") {
+          svg.appendChild(svgEl("path", { d: "M6 13.87A4 4 0 0 1 7.41 6a5.11 5.11 0 0 1 9.18 0A4 4 0 0 1 18 13.87V21H6Z" }));
+          svg.appendChild(svgEl("line", { x1: 6, x2: 18, y1: 17, y2: 17 }));
+        } else if (iconKey === "bath") {
+          svg.appendChild(svgEl("path", { d: "M9 6 6.5 3.5a1.5 1.5 0 0 0-1-.5C4.68 3 4 3.68 4 4.5V17a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5" }));
+          svg.appendChild(svgEl("line", { x1: 10, x2: 8, y1: 5, y2: 7 }));
+          svg.appendChild(svgEl("line", { x1: 2, x2: 22, y1: 12, y2: 12 }));
+          svg.appendChild(svgEl("line", { x1: 7, x2: 7, y1: 19, y2: 21 }));
+          svg.appendChild(svgEl("line", { x1: 17, x2: 17, y1: 19, y2: 21 }));
+        } else if (iconKey === "bed") {
+          svg.appendChild(svgEl("path", { d: "M2 4v16" }));
+          svg.appendChild(svgEl("path", { d: "M2 8h18a2 2 0 0 1 2 2v10" }));
+          svg.appendChild(svgEl("path", { d: "M2 17h20" }));
+          svg.appendChild(svgEl("path", { d: "M6 8v9" }));
+        } else if (iconKey === "tree") {
+          svg.appendChild(svgEl("path", { d: "m12 3-5 7h3l-4 7h12l-4-7h3Z" }));
+          svg.appendChild(svgEl("path", { d: "M12 17v4" }));
+        } else if (iconKey === "sofa") {
+          svg.appendChild(svgEl("path", { d: "M20 9V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v3" }));
+          svg.appendChild(svgEl("path", { d: "M2 11v5a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-5a2 2 0 0 0-4 0v2H6v-2a2 2 0 0 0-4 0Z" }));
+          svg.appendChild(svgEl("path", { d: "M4 18v2M20 18v2" }));
+        } else {
+          svg.appendChild(svgEl("circle", { cx: 12, cy: 12, r: 4 }));
+          svg.appendChild(svgEl("path", { d: "M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" }));
+        }
+        return svg;
+      }
+
+      // Realistic multi-layer product SVG icons
+      function createProductIcon(kind, isOn, size) {
+        const s = size || 42;
+        const svg = svgEl("svg", { width: s, height: s, viewBox: "0 0 48 48", fill: "none", "aria-hidden": "true" });
+
+        if (kind === "light") {
+          if (isOn) {
+            svg.appendChild(svgEl("circle", { cx: 24, cy: 19, r: 17, fill: "#fbbf24", "fill-opacity": "0.22" }));
+            [["24","2","24","5"],["10","8","12.5","10.5"],["38","8","35.5","10.5"],["5","20","8.5","20"],["43","20","39.5","20"]].forEach(function (l) {
+              svg.appendChild(svgEl("line", { x1: l[0], y1: l[1], x2: l[2], y2: l[3], stroke: "#fcd34d", "stroke-width": "2.2", "stroke-linecap": "round" }));
+            });
+          }
+          svg.appendChild(svgEl("path", {
+            d: "M24 8C17.4 8 12.5 13 12.5 19.2c0 4.2 2.2 7.3 4.2 9.4.9.9 1.4 2.1 1.6 3.4h11.4c.2-1.3.7-2.5 1.6-3.4 2-2.1 4.2-5.2 4.2-9.4C35.5 13 30.6 8 24 8Z",
+            fill: isOn ? "#fde68a" : "#334155", stroke: isOn ? "#f59e0b" : "#64748b", "stroke-width": "1.6"
+          }));
+          svg.appendChild(svgEl("path", { d: "M17.5 17.5c0-3.4 2.6-5.8 5.5-6", stroke: isOn ? "#fff" : "#94a3b8", "stroke-opacity": isOn ? "0.85" : "0.4", "stroke-width": "2", "stroke-linecap": "round" }));
+          svg.appendChild(svgEl("path", { d: "M21 29.5v-5.5l3 2.2 3-2.2v5.5", stroke: isOn ? "#b45309" : "#64748b", "stroke-width": "1.8", "stroke-linecap": "round", "stroke-linejoin": "round" }));
+          svg.appendChild(svgEl("rect", { x: 18, y: 32, width: 12, height: 3.2, rx: 1.2, fill: "#94a3b8" }));
+          svg.appendChild(svgEl("rect", { x: 18.6, y: 35.6, width: 10.8, height: 3.2, rx: 1.2, fill: "#64748b" }));
+          svg.appendChild(svgEl("path", { d: "M20.5 39.2h7c0 1.8-1.5 3-3.5 3s-3.5-1.2-3.5-3Z", fill: "#475569" }));
+        } else if (kind === "lamp_garden") {
+          if (isOn) svg.appendChild(svgEl("circle", { cx: 24, cy: 14, r: 14, fill: "#fbbf24", "fill-opacity": "0.22" }));
+          svg.appendChild(svgEl("ellipse", { cx: 24, cy: 42, rx: 13, ry: 2.4, fill: isOn ? "#166534" : "#1e293b" }));
+          svg.appendChild(svgEl("path", { d: "M16 10h16l2 2.8H14L16 10Z", fill: "#334155", stroke: "#64748b", "stroke-width": "1.1" }));
+          svg.appendChild(svgEl("rect", { x: 17, y: 12.8, width: 14, height: 10.5, rx: 1.5, fill: isOn ? "#fef08a" : "#1e293b", stroke: isOn ? "#f59e0b" : "#64748b", "stroke-width": "1.5" }));
+          svg.appendChild(svgEl("line", { x1: 21.5, y1: 13, x2: 21.5, y2: 23, stroke: isOn ? "#d97706" : "#475569", "stroke-width": "1.2" }));
+          svg.appendChild(svgEl("line", { x1: 26.5, y1: 13, x2: 26.5, y2: 23, stroke: isOn ? "#d97706" : "#475569", "stroke-width": "1.2" }));
+          svg.appendChild(svgEl("rect", { x: 19, y: 23.3, width: 10, height: 2.6, rx: 1, fill: "#475569" }));
+          svg.appendChild(svgEl("rect", { x: 21.3, y: 25.9, width: 5.4, height: 14.5, fill: "#334155", stroke: "#64748b", "stroke-width": "1.1" }));
+          svg.appendChild(svgEl("rect", { x: 17.5, y: 39.5, width: 13, height: 2.5, rx: 1, fill: "#475569" }));
+        } else if (kind === "fan") {
+          svg.appendChild(svgEl("rect", { x: 22, y: 31, width: 4, height: 9, rx: 1.5, fill: "#64748b" }));
+          svg.appendChild(svgEl("ellipse", { cx: 24, cy: 41, rx: 9, ry: 2.8, fill: "#475569", stroke: "#64748b", "stroke-width": "1.2" }));
+          svg.appendChild(svgEl("circle", { cx: 24, cy: 20, r: 13.5, fill: isOn ? "#0c4a6e" : "#1e293b", "fill-opacity": isOn ? "0.55" : "0.85", stroke: isOn ? "#38bdf8" : "#64748b", "stroke-width": "1.8" }));
+          const g = svgEl("g", isOn ? { class: "anim-fan" } : null);
+          g.appendChild(svgEl("path", { d: "M24 20c-1.8-4.5-1.2-9.2 1.8-9.8 2.8-.6 4.4 3.4 2.4 7.6L24 20Z", fill: isOn ? "#7dd3fc" : "#64748b" }));
+          g.appendChild(svgEl("path", { d: "M24 20c-4.7 1.2-9.1-.1-9.1-3 0-2.8 4.1-4.1 7.6-1.9L24 20Z", fill: isOn ? "#38bdf8" : "#475569" }));
+          g.appendChild(svgEl("path", { d: "M24 20c3.1 3.7 4.4 8.2 2.1 9.6-2.4 1.5-5.6-1.6-5.2-6L24 20Z", fill: isOn ? "#0ea5e9" : "#526378" }));
+          svg.appendChild(g);
+          svg.appendChild(svgEl("circle", { cx: 24, cy: 20, r: 3, fill: isOn ? "#e0f2fe" : "#94a3b8", stroke: isOn ? "#0284c7" : "#334155", "stroke-width": "1.2" }));
+        } else if (kind === "washer") {
+          svg.appendChild(svgEl("rect", { x: 9, y: 6, width: 30, height: 36, rx: 4, fill: isOn ? "#e2e8f0" : "#334155", stroke: isOn ? "#60a5fa" : "#64748b", "stroke-width": "1.6" }));
+          svg.appendChild(svgEl("rect", { x: 9, y: 13.5, width: 30, height: 1.2, fill: isOn ? "#94a3b8" : "#475569" }));
+          svg.appendChild(svgEl("rect", { x: 13, y: 8.8, width: 8, height: 3, rx: 0.8, fill: isOn ? "#cbd5e1" : "#475569" }));
+          svg.appendChild(svgEl("circle", { cx: 25.5, cy: 10.2, r: 2.1, fill: "#64748b" }));
+          svg.appendChild(svgEl("rect", { x: 30, y: 8.9, width: 5.5, height: 2.6, rx: 0.8, fill: isOn ? "#0ea5e9" : "#1e293b" }));
+          svg.appendChild(svgEl("circle", { cx: 24, cy: 28, r: 9.6, fill: isOn ? "#1e3a8a" : "#1e293b", stroke: isOn ? "#94a3b8" : "#64748b", "stroke-width": "2.4" }));
+          const g = svgEl("g", isOn ? { class: "anim-drum" } : null);
+          g.appendChild(svgEl("path", { d: "M16.8 29.2c2.2-2.2 4.6-2.2 7.2 0 2.6 2.2 5 2.2 7.2 0a7.2 7.2 0 0 1-14.4 0Z", fill: isOn ? "#38bdf8" : "#334155", "fill-opacity": isOn ? "0.88" : "0.45" }));
+          g.appendChild(svgEl("circle", { cx: 21, cy: 25, r: 1.4, fill: isOn ? "#e0f2fe" : "#475569", "fill-opacity": isOn ? "0.8" : "0.4" }));
+          g.appendChild(svgEl("circle", { cx: 27.5, cy: 26.2, r: 1, fill: isOn ? "#bae6fd" : "#475569", "fill-opacity": isOn ? "0.8" : "0.3" }));
+          svg.appendChild(g);
+          svg.appendChild(svgEl("path", { d: "M18.5 22.8a7 7 0 0 1 6.5-2", stroke: "#fff", "stroke-opacity": isOn ? "0.65" : "0.25", "stroke-width": "1.5", "stroke-linecap": "round" }));
+        } else if (kind === "tv") {
+          svg.appendChild(svgEl("rect", { x: 6, y: 10, width: 36, height: 23, rx: 3, fill: "#0f172a", stroke: isOn ? "#a78bfa" : "#475569", "stroke-width": "2" }));
+          svg.appendChild(svgEl("rect", { x: 8.5, y: 12.5, width: 31, height: 18, rx: 1.5, fill: isOn ? "#4f46e5" : "#1e293b" }));
+          if (isOn) {
+            svg.appendChild(svgEl("path", { d: "M8.5 24 22 12.5h17.5V22L28 30.5H8.5V24Z", fill: "#38bdf8", "fill-opacity": "0.55" }));
+            svg.appendChild(svgEl("path", { d: "M8.5 26.5 18 19l6.5 5 6.5-6.5 8.5 9V30.5h-31V26.5Z", fill: "#0f172a", "fill-opacity": "0.32" }));
+            svg.appendChild(svgEl("circle", { cx: 15, cy: 17.5, r: 2.2, fill: "#fde047", "fill-opacity": "0.9" }));
+          } else {
+            svg.appendChild(svgEl("path", { d: "M11 15l8-1.5-5 15", stroke: "#475569", "stroke-opacity": "0.35", "stroke-width": "3", "stroke-linecap": "round" }));
+          }
+          svg.appendChild(svgEl("circle", { cx: 24, cy: 31.8, r: 0.9, fill: isOn ? "#34d399" : "#ef4444" }));
+          svg.appendChild(svgEl("path", { d: "M21 33h6l1 4h-8l1-4Z", fill: "#475569" }));
+          svg.appendChild(svgEl("rect", { x: 14, y: 37, width: 20, height: 2.4, rx: 1.2, fill: "#64748b" }));
+        } else if (kind === "ac") {
+          svg.appendChild(svgEl("rect", { x: 6, y: 11, width: 36, height: 16.5, rx: 4, fill: isOn ? "#e2e8f0" : "#334155", stroke: isOn ? "#22d3ee" : "#64748b", "stroke-width": "1.6" }));
+          svg.appendChild(svgEl("rect", { x: 10, y: 21.5, width: 28, height: 3.2, rx: 1.2, fill: "#1e293b" }));
+          svg.appendChild(svgEl("line", { x1: 12, y1: 23.2, x2: 36, y2: 23.2, stroke: isOn ? "#67e8f9" : "#475569", "stroke-width": "1.2", "stroke-linecap": "round" }));
+          svg.appendChild(svgEl("rect", { x: 30, y: 14.5, width: 8, height: 3.6, rx: 1, fill: "#0f172a" }));
+          if (isOn) {
+            svg.appendChild(svgEl("circle", { cx: 35.8, cy: 16.3, r: 1, fill: "#22d3ee" }));
+            svg.appendChild(svgEl("rect", { x: 31.5, y: 15.8, width: 2.8, height: 1, rx: 0.5, fill: "#67e8f9" }));
+            const g = svgEl("g", { class: "anim-breeze", stroke: "#38bdf8", "stroke-width": "2", "stroke-linecap": "round" });
+            ["M14 31c0 2-1.5 3.5-2.5 5", "M21 31c0 2.5-.8 4.2-1.5 6", "M28 31c0 2.5.8 4.2 1.5 6", "M35 31c0 2 1.5 3.5 2.5 5"].forEach(function (d) {
+              g.appendChild(svgEl("path", { d: d }));
+            });
+            svg.appendChild(g);
+          }
+        } else if (kind === "heater") {
+          svg.appendChild(svgEl("rect", { x: 9, y: 10, width: 30, height: 21, rx: 10.5, fill: isOn ? "#f1f5f9" : "#334155", stroke: isOn ? "#fb7185" : "#64748b", "stroke-width": "1.7" }));
+          svg.appendChild(svgEl("rect", { x: 13, y: 14, width: 14, height: 13, rx: 6.5, fill: "#0f172a", "fill-opacity": "0.14" }));
+          svg.appendChild(svgEl("circle", { cx: 24, cy: 20.5, r: 4.6, fill: isOn ? "#ffe4e6" : "#1e293b", stroke: isOn ? "#f43f5e" : "#64748b", "stroke-width": "1.4" }));
+          svg.appendChild(svgEl("path", { d: "M24 17.5c1.5 1.7 2.2 2.9 2.2 3.8a2.2 2.2 0 1 1-4.4 0c0-.9.7-2.1 2.2-3.8Z", fill: isOn ? "#f43f5e" : "#64748b" }));
+          svg.appendChild(svgEl("rect", { x: 16, y: 31, width: 3.5, height: 9, rx: 1.2, fill: "#38bdf8", "fill-opacity": isOn ? "0.9" : "0.45" }));
+          svg.appendChild(svgEl("rect", { x: 28.5, y: 31, width: 3.5, height: 9, rx: 1.2, fill: "#fb7185", "fill-opacity": isOn ? "0.95" : "0.45" }));
+          svg.appendChild(svgEl("rect", { x: 14.5, y: 38.5, width: 6.5, height: 2, rx: 1, fill: "#64748b" }));
+          svg.appendChild(svgEl("rect", { x: 27, y: 38.5, width: 6.5, height: 2, rx: 1, fill: "#64748b" }));
+        } else if (kind === "sprinkler") {
+          svg.appendChild(svgEl("ellipse", { cx: 24, cy: 39, rx: 15, ry: 3.6, fill: isOn ? "#15803d" : "#1e293b", stroke: isOn ? "#22c55e" : "#475569", "stroke-width": "1.2" }));
+          svg.appendChild(svgEl("rect", { x: 21.5, y: 25, width: 5, height: 14, rx: 1.5, fill: "#475569", stroke: "#64748b", "stroke-width": "1.1" }));
+          svg.appendChild(svgEl("path", { d: "M18 22h12l-1.8 4h-8.4L18 22Z", fill: "#334155", stroke: "#94a3b8", "stroke-width": "1.2" }));
+          svg.appendChild(svgEl("circle", { cx: 24, cy: 21, r: 2.2, fill: isOn ? "#38bdf8" : "#64748b" }));
+          if (isOn) {
+            const g = svgEl("g", { class: "anim-spray", stroke: "#38bdf8", "stroke-width": "2", "stroke-linecap": "round" });
+            ["M21 19C16 14 11 13 7 15", "M22.5 18C19.5 12 16 9 12.5 8", "M25.5 18C28.5 12 32 9 35.5 8", "M27 19C32 14 37 13 41 15"].forEach(function (d) {
+              g.appendChild(svgEl("path", { d: d }));
+            });
+            g.appendChild(svgEl("circle", { cx: 9.5, cy: 19, r: 1.2, fill: "#7dd3fc", stroke: "none" }));
+            g.appendChild(svgEl("circle", { cx: 38.5, cy: 19, r: 1.2, fill: "#7dd3fc", stroke: "none" }));
+            svg.appendChild(g);
+          }
+        } else if (kind === "rice_cooker") {
+          svg.appendChild(svgEl("path", { d: "M17 12h14c0-2.5-3-4-7-4s-7 1.5-7 4Z", fill: "#475569" }));
+          svg.appendChild(svgEl("path", { d: "M11 17c0-4.2 5.8-6.5 13-6.5s13 2.3 13 6.5v16c0 4.5-3.2 7-8 7H19c-4.8 0-8-2.5-8-7V17Z", fill: isOn ? "#e2e8f0" : "#334155", stroke: isOn ? "#fb923c" : "#64748b", "stroke-width": "1.6" }));
+          svg.appendChild(svgEl("line", { x1: 11, y1: 20.5, x2: 37, y2: 20.5, stroke: isOn ? "#94a3b8" : "#475569", "stroke-width": "1.5" }));
+          svg.appendChild(svgEl("rect", { x: 17, y: 25.5, width: 14, height: 8, rx: 3, fill: "#0f172a" }));
+          svg.appendChild(svgEl("circle", { cx: 21, cy: 29.5, r: 1.7, fill: isOn ? "#fb923c" : "#475569" }));
+          svg.appendChild(svgEl("circle", { cx: 27, cy: 29.5, r: 1.7, fill: isOn ? "#34d399" : "#475569" }));
+          if (isOn) {
+            const g = svgEl("g", { class: "anim-breeze", stroke: "#fdba74", "stroke-width": "1.8", "stroke-linecap": "round" });
+            g.appendChild(svgEl("path", { d: "M20 7.5c0-1.8 1.2-2.8 1.2-4" }));
+            g.appendChild(svgEl("path", { d: "M26 7.5c0-1.8 1.2-2.8 1.2-4" }));
+            svg.appendChild(g);
+          }
+        } else {
+          svg.appendChild(svgEl("rect", { x: 10, y: 6, width: 28, height: 36, rx: 6, fill: isOn ? "#e2e8f0" : "#334155", stroke: isOn ? "#34d399" : "#64748b", "stroke-width": "1.7" }));
+          svg.appendChild(svgEl("rect", { x: 15, y: 13, width: 18, height: 22, rx: 4, fill: "#1e293b" }));
+          svg.appendChild(svgEl("rect", { x: 19, y: 19, width: 3, height: 7, rx: 1.2, fill: isOn ? "#cbd5e1" : "#64748b" }));
+          svg.appendChild(svgEl("rect", { x: 26, y: 19, width: 3, height: 7, rx: 1.2, fill: isOn ? "#cbd5e1" : "#64748b" }));
+          svg.appendChild(svgEl("circle", { cx: 24, cy: 30, r: 2, fill: isOn ? "#34d399" : "#475569" }));
+          svg.appendChild(svgEl("circle", { cx: 24, cy: 9.8, r: 1.5, fill: isOn ? "#10b981" : "#64748b" }));
+        }
+        return svg;
+      }
+
+      function createSwitchGlyph(isOn) {
+        const svg = makeIcon(12, 2.4);
+        svg.appendChild(isOn ? svgEl("path", { d: "M12 5v14" }) : svgEl("circle", { cx: 12, cy: 12, r: 5 }));
+        return svg;
+      }
+
+      function createEventIcon(ev) {
+        const t = String(ev.type || "").toLowerCase();
+        const titleLower = String(ev.title || "").toLowerCase();
+        const wrap = document.createElement("div");
+        const svg = makeIcon(17, 1.9);
+        if (t === "tuya") {
+          wrap.className = "event-icon is-tuya";
+          svg.appendChild(svgEl("path", { d: "M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z" }));
+        } else if (t === "device") {
+          wrap.className = "event-icon " + (titleLower.startsWith("bật") ? "is-on" : "");
+          svg.appendChild(svgEl("path", { d: "M12 2v10M18.4 6.6a9 9 0 1 1-12.77.04" }));
+        } else if (t === "sensor" || t === "door" || t === "motion") {
+          wrap.className = "event-icon is-sensor";
+          svg.appendChild(svgEl("path", { d: "M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2" }));
+        } else {
+          wrap.className = "event-icon";
+          svg.appendChild(svgEl("path", { d: "M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9M13.73 21a2 2 0 0 1-3.46 0" }));
+        }
+        wrap.appendChild(svg);
+        return wrap;
+      }
+
+      function updateEyeIcon(isVisible) {
+        eyeIcon.textContent = "";
+        if (isVisible) {
+          eyeIcon.appendChild(svgEl("path", { d: "M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49M14.084 14.158a3 3 0 0 1-4.242-4.242M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143M2 2l20 20" }));
+        } else {
+          eyeIcon.appendChild(svgEl("path", { d: "M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0" }));
+          eyeIcon.appendChild(svgEl("circle", { cx: 12, cy: 12, r: 3 }));
+        }
+      }
+
+      function showView(name) {
+        bootView.classList.toggle("hidden", name !== "boot");
+        loginView.classList.toggle("hidden", name !== "login");
+        appView.classList.toggle("hidden", name !== "app");
+      }
+
+      function setInlineError(container, label, msg) {
+        if (!msg) { label.textContent = ""; container.classList.add("hidden"); }
+        else { label.textContent = msg; container.classList.remove("hidden"); }
+      }
+
+      function showBannerError(msg) { setInlineError(errorBanner, errorBannerMsg, msg); }
+      function setLiveStatus(connected) {
+        liveStatusItem.classList.toggle("is-live", connected);
+        liveStatusText.textContent = connected ? "Trực tiếp" : "Đang kết nối lại...";
+      }
+
+      function formatShortTime(iso) {
+        if (!iso) return "";
+        const d = new Date(iso);
+        if (Number.isNaN(d.getTime())) return iso;
+        const p = function (n) { return String(n).padStart(2, "0"); };
+        return p(d.getDate()) + "/" + p(d.getMonth() + 1) + " " + p(d.getHours()) + ":" + p(d.getMinutes()) + ":" + p(d.getSeconds());
+      }
+      function formatClockNow() {
+        const d = new Date();
+        const p = function (n) { return String(n).padStart(2, "0"); };
+        return p(d.getHours()) + ":" + p(d.getMinutes()) + ":" + p(d.getSeconds());
+      }
+
+      async function apiRequest(path, options) {
+        const controller = new AbortController();
+        const timer = setTimeout(function () { controller.abort(); }, REQUEST_TIMEOUT_MS);
+        const opts = Object.assign({ method: "GET", credentials: "same-origin", cache: "no-store", headers: {}, signal: controller.signal }, options || {});
+        try {
+          const response = await fetch(path, opts);
+          let data = null;
+          try { data = await response.json(); } catch (_err) { data = null; }
+          return { ok: response.ok, status: response.status, data: data };
+        } catch (err) {
+          if (err && err.name === "AbortError") throw new Error("Quá thời gian chờ phản hồi từ máy chủ.");
+          throw new Error("Mất kết nối tới máy chủ. Vui lòng kiểm tra mạng.");
+        } finally {
+          clearTimeout(timer);
+        }
+      }
+
+      function getAllRooms() {
+        const known = new Set(ROOM_PRESETS.map(function (r) { return r.id; }));
+        const extras = [];
+        allDevices.forEach(function (d) {
+          const r = String(d.room || "").trim();
+          if (r && !known.has(r)) {
+            known.add(r);
+            extras.push({ id: r, short: r, icon: "sun", glow: "rgba(56,189,248,0.14)", accent: "#38bdf8", image: "rooms/all.jpg" });
+          }
+        });
+        return ROOM_PRESETS.concat(extras);
+      }
+
+      function crossfadeRoomPhoto(url) {
+        const safeUrl = url || "rooms/all.jpg";
+        if (safeUrl === currentBgUrl) return;
+        currentBgUrl = safeUrl;
+        const showA = activeBgSlot === "B";
+        const nextHero = showA ? roomHeroImgA : roomHeroImgB;
+        const prevHero = showA ? roomHeroImgB : roomHeroImgA;
+        const nextBg = showA ? roomBgImgA : roomBgImgB;
+        const prevBg = showA ? roomBgImgB : roomBgImgA;
+
+        nextHero.src = safeUrl;
+        nextBg.src = safeUrl;
+        nextHero.classList.add("is-visible");
+        prevHero.classList.remove("is-visible");
+        nextBg.classList.add("is-visible");
+        prevBg.classList.remove("is-visible");
+        activeBgSlot = showA ? "A" : "B";
+      }
+
+      function renderRoomsBar() {
+        const rooms = getAllRooms();
+        if (!rooms.some(function (r) { return r.id === selectedRoom; })) {
+          selectedRoom = "Tất cả";
+        }
+        roomsBar.textContent = "";
+        rooms.forEach(function (r) {
+          const active = r.id === selectedRoom;
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "room-btn" + (active ? " is-active" : "");
+          btn.setAttribute("aria-pressed", active ? "true" : "false");
+          btn.setAttribute("aria-label", r.id);
+
+          const circle = document.createElement("span");
+          circle.className = "room-circle";
+          circle.appendChild(createRoomIcon(r.icon, 21));
+
+          const lbl = document.createElement("span");
+          lbl.className = "room-label";
+          lbl.textContent = r.short;
+
+          btn.appendChild(circle);
+          btn.appendChild(lbl);
+          btn.addEventListener("click", function () {
+            selectedRoom = r.id;
+            renderRoomsBar();
+            renderDevices(allDevices);
+          });
+          roomsBar.appendChild(btn);
+        });
+
+        const cur = rooms.find(function (r) { return r.id === selectedRoom; }) || rooms[0];
+        crossfadeRoomPhoto(cur.image);
+        roomHero.style.borderColor = "rgba(255, 255, 255, 0.14)";
+        roomHeroIcon.textContent = "";
+        roomHeroIcon.appendChild(createRoomIcon(cur.icon, 24));
+        roomHeroIcon.style.color = cur.accent;
+        roomHeroTitle.textContent = cur.id === "Tất cả" ? "Tất cả khu vực" : cur.id;
+      }
+
+      function renderRoomPresets(container, inputEl) {
+        container.textContent = "";
+        ROOM_PRESETS.slice(1).forEach(function (r) {
+          const b = document.createElement("button");
+          b.type = "button";
+          b.className = "preset-btn" + (inputEl.value.trim() === r.id ? " is-selected" : "");
+          b.textContent = r.id;
+          b.addEventListener("click", function () {
+            inputEl.value = r.id;
+            renderRoomPresets(container, inputEl);
+          });
+          container.appendChild(b);
+        });
+      }
+
+      function renderKindGrid(container, selectedKind, onPick) {
+        container.textContent = "";
+        KIND_KEYS.forEach(function (key) {
+          const meta = KIND_META[key];
+          const b = document.createElement("button");
+          b.type = "button";
+          b.className = "kind-btn" + (selectedKind === key ? " is-selected" : "");
+          b.appendChild(createProductIcon(key, selectedKind === key, 34));
+          const span = document.createElement("span");
+          span.textContent = meta.label;
+          b.appendChild(span);
+          b.addEventListener("click", function () {
+            onPick(key);
+          });
+          container.appendChild(b);
+        });
+      }
+
+      function renderDevices(devices) {
+        allDevices = Array.isArray(devices) ? devices : [];
+        const filtered = selectedRoom === "Tất cả"
+          ? allDevices
+          : allDevices.filter(function (d) { return (d.room || "") === selectedRoom; });
+        const onCount = filtered.filter(function (d) { return d.state === "on"; }).length;
+
+        roomHeroMeta.textContent = onCount + " đang bật · " + filtered.length + " thiết bị" +
+          (selectedRoom === "Tất cả" ? "" : " trong " + selectedRoom);
+        devicesSectionMeta.textContent = filtered.length > 0 ? filtered.length + " thiết bị" : "";
+
+        devicesGrid.textContent = "";
+        if (filtered.length === 0) {
+          const empty = document.createElement("div");
+          empty.className = "events-box empty-state";
+          const msg = document.createElement("span");
+          msg.textContent = selectedRoom === "Tất cả"
+            ? "Chưa có thiết bị nào. Bấm 'Thêm thiết bị' hoặc 'Tuya' để bắt đầu."
+            : "Chưa có thiết bị nào ở " + selectedRoom + ". Bấm '+ Thêm thiết bị' để tạo ngay.";
+          empty.appendChild(msg);
+          devicesGrid.appendChild(empty);
+          return;
+        }
+
+        filtered.forEach(function (device) {
+          const isOn = device.state === "on";
+          const isOffline = device.online === false;
+          const isBusy = busyDeviceIds.has(device.id);
+          const isTuya = device.source === "tuya";
+          const meta = KIND_META[device.kind] || KIND_META.switch;
+
+          const card = document.createElement("article");
+          card.className = "device-card" + (isOn ? " is-on" : "") + (isOffline ? " is-offline" : "");
+          card.style.setProperty("--card-accent", meta.accent);
+          card.style.setProperty("--card-soft", meta.soft);
+          card.style.setProperty("--card-border", meta.border);
+
+          const top = document.createElement("div");
+          top.className = "device-top";
+
+          const identity = document.createElement("div");
+          identity.className = "device-identity";
+
+          const iconWrap = document.createElement("div");
+          iconWrap.className = "device-icon";
+          iconWrap.appendChild(createProductIcon(device.kind, isOn && !isOffline, 42));
+
+          const textWrap = document.createElement("div");
+          textWrap.style.minWidth = "0";
+          const nameEl = document.createElement("h3");
+          nameEl.className = "device-name";
+          nameEl.textContent = device.name || device.id;
+
+          const metaParts = [device.room || "Chưa gán phòng", isTuya ? "Tuya" : meta.label];
+          if (isOffline) metaParts.push("Ngoại tuyến");
+          const metaEl = document.createElement("p");
+          metaEl.className = "device-meta";
+          metaEl.textContent = metaParts.join(" · ");
+
+          textWrap.appendChild(nameEl);
+          textWrap.appendChild(metaEl);
+          identity.appendChild(iconWrap);
+          identity.appendChild(textWrap);
+
+          const switchBtn = document.createElement("button");
+          switchBtn.type = "button";
+          switchBtn.className = "switch-btn";
+          switchBtn.setAttribute("role", "switch");
+          switchBtn.setAttribute("aria-checked", isOn ? "true" : "false");
+          switchBtn.setAttribute("aria-label", (isOn ? "Tắt " : "Bật ") + (device.name || device.id));
+          switchBtn.disabled = isBusy || isOffline;
+
+          const track = document.createElement("span");
+          track.className = "switch-track";
+          const thumb = document.createElement("span");
+          thumb.className = "switch-thumb";
+          thumb.appendChild(createSwitchGlyph(isOn));
+          track.appendChild(thumb);
+          switchBtn.appendChild(track);
+          switchBtn.addEventListener("click", function () { toggleDevice(device.id, !isOn); });
+
+          top.appendChild(identity);
+          top.appendChild(switchBtn);
+
+          const bottom = document.createElement("div");
+          bottom.className = "device-bottom";
+
+          const stateLabel = document.createElement("span");
+          stateLabel.className = "device-state-label";
+          const pMini = makeIcon(14, 2.1);
+          pMini.appendChild(svgEl("path", { d: "M12 2v10M18.4 6.6a9 9 0 1 1-12.77.04" }));
+          const stateText = document.createElement("span");
+          stateText.textContent = isOffline ? "Ngoại tuyến" : isBusy ? "Đang gửi..." : isOn ? "Đang bật" : "Đang tắt";
+          stateLabel.appendChild(pMini);
+          stateLabel.appendChild(stateText);
+
+          const actions = document.createElement("div");
+          actions.className = "card-actions";
+
+          const editBtn = document.createElement("button");
+          editBtn.type = "button";
+          editBtn.className = "icon-action";
+          editBtn.setAttribute("aria-label", "Chỉnh sửa " + (device.name || device.id));
+          editBtn.title = "Đổi tên / icon";
+          const eSvg = makeIcon(15, 1.9);
+          eSvg.appendChild(svgEl("path", { d: "M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5ZM15 5l4 4" }));
+          editBtn.appendChild(eSvg);
+          editBtn.addEventListener("click", function () { openRenameModal(device); });
+
+          const delBtn = document.createElement("button");
+          delBtn.type = "button";
+          delBtn.className = "icon-action is-delete";
+          delBtn.setAttribute("aria-label", "Xóa " + (device.name || device.id));
+          delBtn.title = "Xóa thiết bị";
+          const dSvg = makeIcon(15, 1.9);
+          dSvg.appendChild(svgEl("path", { d: "M3 6h18M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2" }));
+          delBtn.appendChild(dSvg);
+          delBtn.addEventListener("click", function () { openDeleteModal(device); });
+
+          actions.appendChild(editBtn);
+          actions.appendChild(delBtn);
+          bottom.appendChild(stateLabel);
+          bottom.appendChild(actions);
+
+          card.appendChild(top);
+          card.appendChild(bottom);
+          devicesGrid.appendChild(card);
+        });
+      }
+
+      function renderEvents(events) {
+        eventsBox.textContent = "";
+        const list = Array.isArray(events) ? events : [];
+        eventsCount.textContent = list.length > 0 ? list.length + " mục" : "";
+        if (list.length === 0) {
+          const empty = document.createElement("div");
+          empty.className = "empty-state";
+          const msg = document.createElement("span");
+          msg.textContent = "Chưa có sự kiện nào được ghi nhận.";
+          empty.appendChild(msg);
+          eventsBox.appendChild(empty);
+          return;
+        }
+        list.forEach(function (ev) {
+          const row = document.createElement("div");
+          row.className = "event-row";
+          row.appendChild(createEventIcon(ev));
+          const body = document.createElement("div");
+          body.className = "event-body";
+          const main = document.createElement("div");
+          main.className = "event-main";
+          const title = document.createElement("p");
+          title.className = "event-title";
+          title.textContent = ev.title || "(Không tiêu đề)";
+          const parts = [ev.type, ev.source, ev.person, ev.detail].filter(Boolean);
+          const meta = document.createElement("p");
+          meta.className = "event-meta";
+          meta.textContent = parts.join(" · ");
+          main.appendChild(title);
+          if (parts.length > 0) main.appendChild(meta);
+          if (ev.snapshot && SNAPSHOT_REL_RE.test(String(ev.snapshot))) {
+            const snapUrl = String(ev.snapshot);
+            const snapBtn = document.createElement("button");
+            snapBtn.type = "button";
+            snapBtn.className = "event-snap-btn";
+            snapBtn.setAttribute("aria-label", "Xem ảnh chụp: " + (ev.title || "camera"));
+            const thumb = document.createElement("img");
+            thumb.className = "event-snap-img";
+            thumb.src = snapUrl;
+            thumb.alt = ev.title || "Ảnh chụp từ camera";
+            thumb.loading = "lazy";
+            snapBtn.appendChild(thumb);
+            snapBtn.addEventListener("click", function () {
+              openSnapshotModal(snapUrl, ev.title || "Ảnh chụp từ camera", parts.join(" · ") + " · " + formatShortTime(ev.ts));
+            });
+            main.appendChild(snapBtn);
+          }
+          const time = document.createElement("span");
+          time.className = "event-time";
+          time.textContent = formatShortTime(ev.ts);
+          body.appendChild(main);
+          body.appendChild(time);
+          row.appendChild(body);
+          eventsBox.appendChild(row);
+        });
+      }
+
+      function openSnapshotModal(url, titleText, metaText) {
+        if (!SNAPSHOT_REL_RE.test(url)) return;
+        snapshotTitle.textContent = titleText || "Ảnh chụp từ camera";
+        snapshotFullImg.src = url;
+        snapshotMeta.textContent = metaText || "";
+        snapshotModal.classList.remove("hidden");
+      }
+      function closeSnapshotModal() {
+        snapshotModal.classList.add("hidden");
+        snapshotFullImg.removeAttribute("src");
+      }
+
+      function applyState(state) {
+        if (!state) return;
+        allDevices = Array.isArray(state.devices) ? state.devices : [];
+        renderRoomsBar();
+        renderDevices(allDevices);
+        renderEvents(state.events);
+        if (state.tuya) {
+          currentTuyaStatus = state.tuya;
+          updateTuyaUI();
+        }
+        summaryUpdated.textContent = "Cập nhật " + formatClockNow();
+      }
+
+      // ===== SSE =====
+      function stopFallbackPoll() {
+        if (fallbackTimer !== null) { clearInterval(fallbackTimer); fallbackTimer = null; }
+      }
+      function startFallbackPoll() {
+        if (fallbackTimer !== null) return;
+        fallbackTimer = setInterval(function () {
+          if (isLoggedIn && !document.hidden) loadState({ manual: false });
+        }, FALLBACK_POLL_MS);
+      }
+      function disconnectSSE() {
+        if (eventSource) { eventSource.close(); eventSource = null; }
+        stopFallbackPoll();
+      }
+      function connectSSE() {
+        disconnectSSE();
+        if (!isLoggedIn || typeof EventSource === "undefined") {
+          setLiveStatus(false); startFallbackPoll(); return;
+        }
+        try {
+          eventSource = new EventSource("api/stream", { withCredentials: true });
+          eventSource.onopen = function () { setLiveStatus(true); showBannerError(""); stopFallbackPoll(); };
+          eventSource.addEventListener("state", function (ev) {
+            try { applyState(JSON.parse(ev.data)); } catch (_e) {}
+          });
+          eventSource.onerror = function () { setLiveStatus(false); startFallbackPoll(); };
+        } catch (_e) { setLiveStatus(false); startFallbackPoll(); }
+      }
+
+      function handleUnauthorized(msg) {
+        isLoggedIn = false;
+        disconnectSSE();
+        stopQrPolling();
+        showBannerError("");
+        setInlineError(loginError, loginErrorMsg, msg || "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.");
+        showView("login");
+        passwordInput.focus();
+      }
+
+      async function loadState(options) {
+        if (!isLoggedIn || isFetchingState) return;
+        const isManual = options && options.manual;
+        isFetchingState = true;
+        if (isManual) { refreshBtn.classList.add("spinning"); refreshBtn.disabled = true; }
+        try {
+          const res = await apiRequest("api/state");
+          if (res.status === 401) { handleUnauthorized(); return; }
+          if (!res.ok || !res.data) { showBannerError((res.data && res.data.error) || "Không thể tải trạng thái."); return; }
+          showBannerError("");
+          applyState(res.data);
+        } catch (err) {
+          showBannerError(err.message || "Mất kết nối tới máy chủ.");
+        } finally {
+          isFetchingState = false;
+          if (isManual) { refreshBtn.classList.remove("spinning"); refreshBtn.disabled = false; }
+        }
+      }
+
+      async function toggleDevice(deviceId, nextOn) {
+        if (busyDeviceIds.has(deviceId)) return;
+        busyDeviceIds.add(deviceId);
+        renderDevices(allDevices);
+        try {
+          const res = await apiRequest("api/devices/set", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ id: deviceId, on: nextOn })
+          });
+          if (res.status === 401) { handleUnauthorized(); return; }
+          if (!res.ok) showBannerError((res.data && res.data.error) || "Không thể điều khiển thiết bị.");
+          else showBannerError("");
+        } catch (err) {
+          showBannerError(err.message || "Mất kết nối khi gửi lệnh điều khiển.");
+        } finally {
+          busyDeviceIds.delete(deviceId);
+          loadState({ manual: false });
+        }
+      }
+
+      // ===== Add Device Modal =====
+      function setAddKind(k) {
+        addSelectedKind = k;
+        renderKindGrid(addKindGrid, addSelectedKind, setAddKind);
+      }
+      function openAddModal() {
+        addNameInput.value = "";
+        addRoomInput.value = selectedRoom === "Tất cả" ? "Phòng ngủ" : selectedRoom;
+        addSelectedKind = addRoomInput.value === "Sân vườn" ? "lamp_garden" : addRoomInput.value === "Phòng tắm" ? "washer" : "light";
+        renderRoomPresets(addRoomPresets, addRoomInput);
+        renderKindGrid(addKindGrid, addSelectedKind, setAddKind);
+        setInlineError(addError, addErrorMsg, "");
+        addModal.classList.remove("hidden");
+        addNameInput.focus();
+      }
+      function closeAddModal() { addModal.classList.add("hidden"); }
+
+      async function submitAdd(e) {
+        e.preventDefault();
+        const name = addNameInput.value.trim();
+        const room = addRoomInput.value.trim() || "Phòng khách";
+        if (!name) { setInlineError(addError, addErrorMsg, "Tên thiết bị không được để trống."); return; }
+        addSaveBtn.disabled = true;
+        setInlineError(addError, addErrorMsg, "");
+        try {
+          const res = await apiRequest("api/devices/add", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ name: name, room: room, kind: addSelectedKind })
+          });
+          if (res.status === 401) { closeAddModal(); handleUnauthorized(); return; }
+          if (!res.ok) { setInlineError(addError, addErrorMsg, (res.data && res.data.error) || "Không thể thêm thiết bị."); return; }
+          closeAddModal();
+          await loadState({ manual: false });
+        } catch (err) {
+          setInlineError(addError, addErrorMsg, err.message);
+        } finally {
+          addSaveBtn.disabled = false;
+        }
+      }
+
+      // ===== Rename Modal =====
+      function setRenameKind(k) {
+        renameSelectedKind = k;
+        renderKindGrid(renameKindGrid, renameSelectedKind, setRenameKind);
+      }
+      function openRenameModal(device) {
+        editingDevice = device;
+        renameNameInput.value = device.name || "";
+        renameRoomInput.value = device.room || "";
+        renameSelectedKind = KIND_META[device.kind] ? device.kind : "switch";
+        renderRoomPresets(renameRoomPresets, renameRoomInput);
+        renderKindGrid(renameKindGrid, renameSelectedKind, setRenameKind);
+        setInlineError(renameError, renameErrorMsg, "");
+        renameModal.classList.remove("hidden");
+        renameNameInput.focus();
+      }
+      function closeRenameModal() { editingDevice = null; renameModal.classList.add("hidden"); }
+
+      async function submitRename(e) {
+        e.preventDefault();
+        if (!editingDevice) return;
+        const name = renameNameInput.value.trim();
+        const room = renameRoomInput.value.trim();
+        if (!name) { setInlineError(renameError, renameErrorMsg, "Tên thiết bị không được để trống."); return; }
+        renameSaveBtn.disabled = true;
+        setInlineError(renameError, renameErrorMsg, "");
+        try {
+          const res = await apiRequest("api/devices/rename", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ id: editingDevice.id, name: name, room: room, kind: renameSelectedKind })
+          });
+          if (res.status === 401) { closeRenameModal(); handleUnauthorized(); return; }
+          if (!res.ok) { setInlineError(renameError, renameErrorMsg, (res.data && res.data.error) || "Không thể cập nhật thiết bị."); return; }
+          closeRenameModal();
+          await loadState({ manual: false });
+        } catch (err) {
+          setInlineError(renameError, renameErrorMsg, err.message);
+        } finally {
+          renameSaveBtn.disabled = false;
+        }
+      }
+
+      // ===== Delete Modal =====
+      function openDeleteModal(device) {
+        deletingDevice = device;
+        deleteDesc.textContent = device.source === "tuya"
+          ? "Bạn có chắc muốn xóa \"" + device.name + "\" khỏi giao diện? Thiết bị Tuya này sẽ được ẩn khỏi các lần đồng bộ sau (có thể khôi phục trong mục Tuya)."
+          : "Bạn có chắc muốn xóa \"" + device.name + "\" khỏi danh sách?";
+        setInlineError(deleteError, deleteErrorMsg, "");
+        deleteModal.classList.remove("hidden");
+      }
+      function closeDeleteModal() { deletingDevice = null; deleteModal.classList.add("hidden"); }
+
+      async function confirmDelete() {
+        if (!deletingDevice) return;
+        deleteConfirmBtn.disabled = true;
+        setInlineError(deleteError, deleteErrorMsg, "");
+        try {
+          const res = await apiRequest("api/devices/delete", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ id: deletingDevice.id })
+          });
+          if (res.status === 401) { closeDeleteModal(); handleUnauthorized(); return; }
+          if (!res.ok) { setInlineError(deleteError, deleteErrorMsg, (res.data && res.data.error) || "Không thể xóa thiết bị."); return; }
+          closeDeleteModal();
+          await loadState({ manual: false });
+        } catch (err) {
+          setInlineError(deleteError, deleteErrorMsg, err.message);
+        } finally {
+          deleteConfirmBtn.disabled = false;
+        }
+      }
+
+      // ===== Tuya Modal =====
+      function updateTuyaUI() {
+        const connected = Boolean(currentTuyaStatus && currentTuyaStatus.connected);
+        tuyaBtn.classList.toggle("btn-tuya-connected", connected);
+        tuyaBtnLabel.textContent = connected ? "Tuya · Đã nối" : "Tuya";
+        if (!currentTuyaStatus.sdk_installed) {
+          tuyaSdkMissing.classList.remove("hidden");
+          tuyaConnectedPanel.classList.add("hidden");
+          tuyaLoginPanel.classList.add("hidden");
+          return;
+        }
+        tuyaSdkMissing.classList.add("hidden");
+        if (connected) {
+          tuyaConnectedPanel.classList.remove("hidden");
+          tuyaLoginPanel.classList.add("hidden");
+          stopQrPolling();
+          tuyaUserMasked.textContent = currentTuyaStatus.user_code_masked || "-";
+          tuyaMqState.textContent = currentTuyaStatus.mq_running ? "Đang lắng nghe" : "Thủ công";
+          tuyaDevCount.textContent = String(currentTuyaStatus.tuya_device_count || 0);
+          tuyaEndpoint.textContent = currentTuyaStatus.endpoint || "-";
+          const hiddenCount = Number(currentTuyaStatus.hidden_count || 0);
+          tuyaHiddenCount.textContent = String(hiddenCount);
+          tuyaRestoreBtn.classList.toggle("hidden", hiddenCount === 0);
+        } else {
+          tuyaConnectedPanel.classList.add("hidden");
+          tuyaLoginPanel.classList.remove("hidden");
+        }
+      }
+      function stopQrPolling() {
+        if (qrPollTimer !== null) { clearTimeout(qrPollTimer); qrPollTimer = null; }
+        activeQrToken = ""; activeQrUserCode = "";
+        tuyaQrBox.classList.add("hidden");
+      }
+      function openTuyaModal() { setInlineError(tuyaError, tuyaErrorMsg, ""); updateTuyaUI(); tuyaModal.classList.remove("hidden"); }
+      function closeTuyaModal() { stopQrPolling(); tuyaModal.classList.add("hidden"); }
+
+      async function startTuyaQr(e) {
+        e.preventDefault();
+        const userCode = tuyaUserCodeInput.value.trim();
+        if (!userCode) { setInlineError(tuyaError, tuyaErrorMsg, "Vui lòng nhập User Code."); return; }
+        setInlineError(tuyaError, tuyaErrorMsg, "");
+        tuyaStartQrBtn.disabled = true;
+        try {
+          const res = await apiRequest("api/tuya/qr/start", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ user_code: userCode })
+          });
+          if (res.status === 401) { closeTuyaModal(); handleUnauthorized(); return; }
+          if (!res.ok || !res.data) { setInlineError(tuyaError, tuyaErrorMsg, (res.data && res.data.error) || "Không tạo được mã QR."); return; }
+          activeQrToken = res.data.qr_token;
+          activeQrUserCode = userCode;
+          tuyaQrBox.classList.remove("hidden");
+          tuyaQrStatus.textContent = "Đang chờ bạn quét mã QR trên app Smart Life / Tuya Smart...";
+          if (res.data.qr_image_data_url) {
+            tuyaQrImg.src = res.data.qr_image_data_url;
+            tuyaQrFrame.classList.remove("hidden");
+            tuyaQrPayloadText.classList.add("hidden");
+          } else {
+            tuyaQrFrame.classList.add("hidden");
+            tuyaQrPayloadText.textContent = res.data.qr_payload || "";
+            tuyaQrPayloadText.classList.remove("hidden");
+          }
+          scheduleQrPoll();
+        } catch (err) {
+          setInlineError(tuyaError, tuyaErrorMsg, err.message);
+        } finally {
+          tuyaStartQrBtn.disabled = false;
+        }
+      }
+      function scheduleQrPoll() {
+        if (qrPollTimer !== null) clearTimeout(qrPollTimer);
+        if (!activeQrToken) return;
+        qrPollTimer = setTimeout(pollTuyaQr, 2500);
+      }
+      async function pollTuyaQr() {
+        if (!activeQrToken) return;
+        try {
+          const res = await apiRequest("api/tuya/qr/poll", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ qr_token: activeQrToken, user_code: activeQrUserCode })
+          });
+          if (res.status === 401) { closeTuyaModal(); handleUnauthorized(); return; }
+          if (!res.ok || !res.data) { setInlineError(tuyaError, tuyaErrorMsg, (res.data && res.data.error) || "Xác thực QR thất bại."); stopQrPolling(); return; }
+          if (res.data.status === "authorized") { stopQrPolling(); await loadState({ manual: false }); closeTuyaModal(); return; }
+          scheduleQrPoll();
+        } catch (_err) {
+          tuyaQrStatus.textContent = "Đang thử kết nối lại để kiểm tra QR...";
+          scheduleQrPoll();
+        }
+      }
+      async function syncTuyaNow() {
+        tuyaSyncBtn.disabled = true; setInlineError(tuyaError, tuyaErrorMsg, "");
+        try {
+          const res = await apiRequest("api/tuya/sync", { method: "POST" });
+          if (res.status === 401) { closeTuyaModal(); handleUnauthorized(); return; }
+          if (!res.ok) { setInlineError(tuyaError, tuyaErrorMsg, (res.data && res.data.error) || "Đồng bộ thất bại."); return; }
+          if (res.data && res.data.state) applyState(res.data.state);
+        } catch (err) { setInlineError(tuyaError, tuyaErrorMsg, err.message); }
+        finally { tuyaSyncBtn.disabled = false; }
+      }
+      async function restoreHiddenTuya() {
+        tuyaRestoreBtn.disabled = true; setInlineError(tuyaError, tuyaErrorMsg, "");
+        try {
+          const res = await apiRequest("api/tuya/restore-hidden", { method: "POST" });
+          if (res.status === 401) { closeTuyaModal(); handleUnauthorized(); return; }
+          if (!res.ok) { setInlineError(tuyaError, tuyaErrorMsg, (res.data && res.data.error) || "Không thể khôi phục."); return; }
+          await loadState({ manual: false });
+        } catch (err) { setInlineError(tuyaError, tuyaErrorMsg, err.message); }
+        finally { tuyaRestoreBtn.disabled = false; }
+      }
+      async function disconnectTuya() {
+        tuyaDisconnectBtn.disabled = true; setInlineError(tuyaError, tuyaErrorMsg, "");
+        try {
+          const res = await apiRequest("api/tuya/disconnect", { method: "POST" });
+          if (res.status === 401) { closeTuyaModal(); handleUnauthorized(); return; }
+          if (res.data && res.data.tuya) currentTuyaStatus = res.data.tuya;
+          updateTuyaUI();
+        } catch (err) { setInlineError(tuyaError, tuyaErrorMsg, err.message); }
+        finally { tuyaDisconnectBtn.disabled = false; }
+      }
+
+      // ===== Auth & Bootstrap =====
+      async function handleLoginSubmit(event) {
+        event.preventDefault();
+        const password = passwordInput.value;
+        if (!password) { setInlineError(loginError, loginErrorMsg, "Vui lòng nhập mật khẩu."); return; }
+        setInlineError(loginError, loginErrorMsg, "");
+        loginSubmitBtn.disabled = true;
+        loginSubmitLabel.textContent = "Đang kiểm tra...";
+        try {
+          const res = await apiRequest("api/login", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ password: password })
+          });
+          if (!res.ok) { setInlineError(loginError, loginErrorMsg, (res.data && res.data.error) || "Đăng nhập thất bại."); passwordInput.select(); return; }
+          passwordInput.value = "";
+          isLoggedIn = true;
+          showView("app");
+          showBannerError("");
+          await loadState({ manual: false });
+          connectSSE();
+        } catch (err) { setInlineError(loginError, loginErrorMsg, err.message); }
+        finally { loginSubmitBtn.disabled = false; loginSubmitLabel.textContent = "Đăng nhập"; }
+      }
+      async function handleLogout() {
+        disconnectSSE(); stopQrPolling();
+        logoutBtn.disabled = true;
+        try { await apiRequest("api/logout", { method: "POST" }); } catch (_e) {}
+        logoutBtn.disabled = false;
+        isLoggedIn = false;
+        showBannerError("");
+        setInlineError(loginError, loginErrorMsg, "");
+        devicesGrid.textContent = "";
+        eventsBox.textContent = "";
+        showView("login");
+        passwordInput.focus();
+      }
+      async function bootstrap() {
+        try {
+          const res = await apiRequest("api/me");
+          if (res.ok && res.data && res.data.authenticated) {
+            isLoggedIn = true;
+            showView("app");
+            await loadState({ manual: false });
+            connectSSE();
+            return;
+          }
+          isLoggedIn = false;
+          showView("login");
+        } catch (err) {
+          isLoggedIn = false;
+          showView("login");
+          setInlineError(loginError, loginErrorMsg, err.message);
+        }
+      }
+
+      // Wire events
+      loginForm.addEventListener("submit", handleLoginSubmit);
+      togglePasswordBtn.addEventListener("click", function () {
+        const isHidden = passwordInput.type === "password";
+        passwordInput.type = isHidden ? "text" : "password";
+        togglePasswordBtn.setAttribute("aria-pressed", isHidden ? "true" : "false");
+        togglePasswordBtn.setAttribute("aria-label", isHidden ? "Ẩn mật khẩu" : "Hiện mật khẩu");
+        updateEyeIcon(isHidden);
+      });
+
+      addDeviceBtn.addEventListener("click", openAddModal);
+      heroAddBtn.addEventListener("click", openAddModal);
+      document.getElementById("addCloseBtn").addEventListener("click", closeAddModal);
+      document.getElementById("addCancelBtn").addEventListener("click", closeAddModal);
+      addForm.addEventListener("submit", submitAdd);
+      addRoomInput.addEventListener("input", function () { renderRoomPresets(addRoomPresets, addRoomInput); });
+
+      tuyaBtn.addEventListener("click", openTuyaModal);
+      refreshBtn.addEventListener("click", function () { loadState({ manual: true }); });
+      retryBtn.addEventListener("click", function () { loadState({ manual: true }); connectSSE(); });
+      logoutBtn.addEventListener("click", handleLogout);
+
+      document.getElementById("renameCloseBtn").addEventListener("click", closeRenameModal);
+      document.getElementById("renameCancelBtn").addEventListener("click", closeRenameModal);
+      renameForm.addEventListener("submit", submitRename);
+      renameRoomInput.addEventListener("input", function () { renderRoomPresets(renameRoomPresets, renameRoomInput); });
+
+      document.getElementById("deleteCloseBtn").addEventListener("click", closeDeleteModal);
+      document.getElementById("deleteCancelBtn").addEventListener("click", closeDeleteModal);
+      deleteConfirmBtn.addEventListener("click", confirmDelete);
+
+      document.getElementById("snapshotCloseBtn").addEventListener("click", closeSnapshotModal);
+
+      document.getElementById("tuyaCloseBtn").addEventListener("click", closeTuyaModal);
+      tuyaQrForm.addEventListener("submit", startTuyaQr);
+      tuyaCancelQrBtn.addEventListener("click", stopQrPolling);
+      tuyaSyncBtn.addEventListener("click", syncTuyaNow);
+      tuyaRestoreBtn.addEventListener("click", restoreHiddenTuya);
+      tuyaDisconnectBtn.addEventListener("click", disconnectTuya);
+
+      [addModal, renameModal, deleteModal, snapshotModal, tuyaModal].forEach(function (backdrop) {
+        backdrop.addEventListener("click", function (ev) {
+          if (ev.target !== backdrop) return;
+          if (backdrop === addModal) closeAddModal();
+          if (backdrop === renameModal) closeRenameModal();
+          if (backdrop === deleteModal) closeDeleteModal();
+          if (backdrop === snapshotModal) closeSnapshotModal();
+          if (backdrop === tuyaModal) closeTuyaModal();
+        });
+      });
+
+      document.addEventListener("visibilitychange", function () {
+        if (!isLoggedIn) return;
+        if (!document.hidden && (!eventSource || eventSource.readyState === 2)) {
+          loadState({ manual: false });
+          connectSSE();
+        }
+      });
+
+      bootstrap();
+    })();
+  </script>
+</body>
+</html>
