@@ -33,6 +33,7 @@ import {
   Sun,
   Trash2,
   TreePine,
+  Video,
   Wifi,
   WifiOff,
   X,
@@ -67,6 +68,32 @@ interface HomeEvent {
   detail: string;
   person: string;
   snapshot: string;
+}
+
+interface CameraItem {
+  id: string;
+  name: string;
+  room: string;
+  brand: string;
+  online: boolean;
+}
+
+const CAMERA_BRANDS = ['Yoosee', 'Tapo', 'Imou', 'Ezviz', 'Hikvision', 'Dahua', 'Khác'] as const;
+
+const INITIAL_CAMERAS: CameraItem[] = [
+  { id: 'cam_cong', name: 'Camera Yoosee cổng', room: 'Sân vườn', brand: 'Yoosee', online: true },
+];
+
+function slugifyCameraId(raw: string): string {
+  const cleaned = raw
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/đ/g, 'd')
+    .replace(/[^a-z0-9_-]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 42);
+  return cleaned.length >= 2 ? cleaned : `cam_${Date.now().toString(36).slice(-5)}`;
 }
 
 function nowIso(): string {
@@ -184,6 +211,15 @@ export function LiveSimulator() {
   const [loginBusy, setLoginBusy] = useState(false);
 
   const [devices, setDevices] = useState<Device[]>(INITIAL_DEVICES);
+  const [cameras, setCameras] = useState<CameraItem[]>(INITIAL_CAMERAS);
+  const [activeCameraId, setActiveCameraId] = useState<string>(INITIAL_CAMERAS[0].id);
+  const [showCameraForm, setShowCameraForm] = useState(false);
+  const [editingCamera, setEditingCamera] = useState<CameraItem | null>(null);
+  const [camName, setCamName] = useState('');
+  const [camRoom, setCamRoom] = useState('Phòng khách');
+  const [camBrand, setCamBrand] = useState<string>('Yoosee');
+  const [camIdInput, setCamIdInput] = useState('');
+  const [camError, setCamError] = useState('');
   const [selectedRoom, setSelectedRoom] = useState<string>('Tất cả');
   const [hiddenTuyaIds, setHiddenTuyaIds] = useState<string[]>([]);
   const [events, setEvents] = useState<HomeEvent[]>([]);
@@ -214,6 +250,16 @@ export function LiveSimulator() {
   const [ingestTitle, setIngestTitle] = useState('Có chuyển động tại Camera Yoosee cổng');
   const [ingestDetail, setIngestDetail] = useState('Thay đổi 6.4% · ảnh chụp mẫu (xem thử)');
   const [previewSnapshot, setPreviewSnapshot] = useState<{ src: string; title: string; meta: string } | null>(null);
+  const [showCameraModal, setShowCameraModal] = useState(false);
+  const [cameraClock, setCameraClock] = useState('');
+
+  useEffect(() => {
+    if (!showCameraModal) return;
+    const tick = () => setCameraClock(new Date().toLocaleTimeString('vi-VN', { hour12: false }));
+    tick();
+    const id = window.setInterval(tick, 1000);
+    return () => window.clearInterval(id);
+  }, [showCameraModal]);
 
   const rooms = useMemo(() => {
     const base: Array<{ id: string; short: string; glow: string; accent: string; image: string }> = [
@@ -221,14 +267,24 @@ export function LiveSimulator() {
       ...ROOM_PRESETS.map((r) => ({ id: r.id, short: r.short, glow: r.glow, accent: r.accent, image: r.image })),
     ];
     const known = new Set(base.map((r) => r.id));
-    devices.forEach((d) => {
-      if (d.room && !known.has(d.room)) {
-        known.add(d.room);
-        base.push({ id: d.room, short: d.room, glow: 'rgba(56,189,248,0.14)', accent: '#38bdf8', image: ALL_ROOMS_IMAGE });
+    [...devices, ...cameras].forEach((item) => {
+      if (item.room && !known.has(item.room)) {
+        known.add(item.room);
+        base.push({ id: item.room, short: item.room, glow: 'rgba(56,189,248,0.14)', accent: '#38bdf8', image: ALL_ROOMS_IMAGE });
       }
     });
     return base;
-  }, [devices]);
+  }, [devices, cameras]);
+
+  const roomCameras = useMemo(
+    () => (selectedRoom === 'Tất cả' ? cameras : cameras.filter((c) => c.room === selectedRoom)),
+    [cameras, selectedRoom]
+  );
+
+  const activeCamera = useMemo(
+    () => cameras.find((c) => c.id === activeCameraId) ?? cameras[0] ?? null,
+    [cameras, activeCameraId]
+  );
 
   const uniqueRoomImages = useMemo(
     () => Array.from(new Set(rooms.map((r) => r.image))),
@@ -571,6 +627,15 @@ export function LiveSimulator() {
                     </button>
                     <button
                       type="button"
+                      onClick={() => setShowCameraModal(true)}
+                      aria-label="Xem trực tiếp camera"
+                      className="inline-flex h-9 items-center gap-1 rounded-[10px] border border-[#1e2836] bg-[#111720] px-2.5 text-xs font-semibold text-[#eef2f6] hover:bg-[#182230]"
+                    >
+                      <Video className="h-3.5 w-3.5 text-[#34d399]" />
+                      {viewportMode === 'desktop' && <span>Camera</span>}
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => setShowTuyaModal(true)}
                       className={`inline-flex h-9 items-center gap-1.5 rounded-[10px] border px-2.5 text-xs font-semibold whitespace-nowrap ${
                         tuyaConnected ? 'border-[#34d399]/35 bg-[#111720] text-[#a7f3d0]' : 'border-[#1e2836] bg-[#111720] text-[#eef2f6] hover:bg-[#182230]'
@@ -677,13 +742,29 @@ export function LiveSimulator() {
                       </p>
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={openAddModal}
-                    className="relative z-10 inline-flex min-h-[38px] items-center gap-1.5 rounded-[10px] border border-white/22 bg-[#090d12]/60 px-3 text-xs font-semibold text-white backdrop-blur-md transition-colors hover:border-white/35 hover:bg-[#0f1722]/80"
-                  >
-                    <Plus className="h-3.5 w-3.5" /> Thêm thiết bị
-                  </button>
+                  <div className="relative z-10 flex flex-wrap items-center gap-2">
+                    {selectedRoom !== 'Tất cả' && roomCameras.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveCameraId(roomCameras[0].id);
+                          setShowCameraForm(false);
+                          setShowCameraModal(true);
+                        }}
+                        className="inline-flex min-h-[38px] items-center gap-1.5 rounded-[10px] border border-white/22 bg-[#090d12]/60 px-3 text-xs font-semibold text-white backdrop-blur-md transition-colors hover:border-white/35 hover:bg-[#0f1722]/80"
+                      >
+                        <Video className="h-3.5 w-3.5" />
+                        {roomCameras.length > 1 ? `Xem ${roomCameras.length} camera` : 'Xem camera'}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={openAddModal}
+                      className="inline-flex min-h-[38px] items-center gap-1.5 rounded-[10px] border border-white/22 bg-[#090d12]/60 px-3 text-xs font-semibold text-white backdrop-blur-md transition-colors hover:border-white/35 hover:bg-[#0f1722]/80"
+                    >
+                      <Plus className="h-3.5 w-3.5" /> Thêm thiết bị
+                    </button>
+                  </div>
                 </section>
 
                 {/* Realtime strip */}
@@ -1095,6 +1176,199 @@ export function LiveSimulator() {
             </div>
             <img src={previewSnapshot.src} alt={previewSnapshot.title} className="max-h-[68dvh] w-full rounded-[12px] border border-[#1e2836] bg-[#090d12] object-contain" />
             {previewSnapshot.meta && <p className="mt-2.5 text-xs text-[#8b9bb0]">{previewSnapshot.meta}</p>}
+          </div>
+        </div>
+      )}
+
+      {showCameraModal && (
+        <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm" onClick={() => { setShowCameraModal(false); setShowCameraForm(false); }}>
+          <div className="max-h-[90dvh] w-full max-w-[740px] overflow-y-auto rounded-[18px] border border-[#2c3a4e] bg-[#111720] p-5" onClick={(e) => e.stopPropagation()}>
+            <div className="mb-3 flex items-center justify-between gap-2">
+              <h2 className="truncate text-base font-bold text-[#eef2f6]">
+                {showCameraForm ? (editingCamera ? 'Chỉnh sửa camera' : 'Thêm camera mới') : (activeCamera ? `${activeCamera.name} (xem thử)` : 'Quản lý camera')}
+              </h2>
+              <div className="flex items-center gap-2">
+                {!showCameraForm && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingCamera(null);
+                      setCamName('');
+                      setCamRoom(selectedRoom !== 'Tất cả' ? selectedRoom : 'Phòng khách');
+                      setCamBrand('Yoosee');
+                      setCamIdInput('');
+                      setCamError('');
+                      setShowCameraForm(true);
+                    }}
+                    className="inline-flex min-h-[34px] items-center gap-1 rounded-[9px] border border-[#2c3a4e] bg-[#151d28] px-2.5 text-xs font-semibold text-[#eef2f6] hover:border-[#f59e0b]/60"
+                  >
+                    <Plus className="h-3.5 w-3.5" /> Thêm camera
+                  </button>
+                )}
+                <button type="button" onClick={() => { setShowCameraModal(false); setShowCameraForm(false); }} aria-label="Đóng camera" className="flex h-8 w-8 items-center justify-center rounded-lg text-[#8b9bb0] hover:bg-[#1b2533]"><X className="h-4 w-4" /></button>
+              </div>
+            </div>
+
+            {showCameraForm ? (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const cleanName = camName.trim();
+                  const cleanRoom = camRoom.trim() || 'Khác';
+                  if (!cleanName) {
+                    setCamError('Vui lòng nhập tên camera.');
+                    return;
+                  }
+                  if (editingCamera) {
+                    setCameras((prev) => prev.map((c) => (c.id === editingCamera.id ? { ...c, name: cleanName, room: cleanRoom, brand: camBrand } : c)));
+                    setActiveCameraId(editingCamera.id);
+                    pushEvent('camera', cleanName, `Cập nhật camera ${cleanName}`, `Khu vực: ${cleanRoom} · Hãng: ${camBrand}`);
+                  } else {
+                    let nextId = slugifyCameraId(camIdInput.trim() || cleanName);
+                    if (cameras.some((c) => c.id === nextId)) {
+                      nextId = `${nextId}_${Date.now().toString(36).slice(-3)}`;
+                    }
+                    const created: CameraItem = { id: nextId, name: cleanName, room: cleanRoom, brand: camBrand, online: false };
+                    setCameras((prev) => [...prev, created]);
+                    setActiveCameraId(nextId);
+                    pushEvent('camera', cleanName, `Thêm camera ${cleanName}`, `Khu vực: ${cleanRoom} · Hãng: ${camBrand} · CAMERA_ID=${nextId}`);
+                  }
+                  setShowCameraForm(false);
+                }}
+                className="space-y-3.5"
+              >
+                <div>
+                  <label htmlFor="sim-cam-name" className="mb-1 block text-xs font-semibold text-[#8b9bb0]">Tên camera</label>
+                  <input id="sim-cam-name" value={camName} onChange={(e) => setCamName(e.target.value)} maxLength={80} placeholder="Ví dụ: Camera phòng khách" className="min-h-[42px] w-full rounded-[10px] border border-[#1e2836] bg-[#090d12] px-3 text-sm text-[#eef2f6] focus:border-[#f59e0b] focus:outline-none" />
+                </div>
+                <div>
+                  <label htmlFor="sim-cam-room" className="mb-1 block text-xs font-semibold text-[#8b9bb0]">Khu vực</label>
+                  <div className="mb-2 flex flex-wrap gap-1.5">
+                    {ROOM_PRESETS.map((r) => (
+                      <button
+                        key={r.id}
+                        type="button"
+                        onClick={() => setCamRoom(r.id)}
+                        className={`rounded-[8px] border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                          camRoom.trim() === r.id ? 'border-[#f59e0b]/60 bg-[#f59e0b]/15 text-[#fcd34d]' : 'border-[#1e2836] bg-[#151d28] text-[#8b9bb0] hover:text-[#eef2f6]'
+                        }`}
+                      >
+                        {r.id}
+                      </button>
+                    ))}
+                  </div>
+                  <input id="sim-cam-room" value={camRoom} onChange={(e) => setCamRoom(e.target.value)} maxLength={60} placeholder="Hoặc nhập tên khu vực khác" className="min-h-[42px] w-full rounded-[10px] border border-[#1e2836] bg-[#090d12] px-3 text-sm text-[#eef2f6] focus:border-[#f59e0b] focus:outline-none" />
+                </div>
+                <div>
+                  <label htmlFor="sim-cam-brand" className="mb-1 block text-xs font-semibold text-[#8b9bb0]">Hãng camera</label>
+                  <select id="sim-cam-brand" value={camBrand} onChange={(e) => setCamBrand(e.target.value)} className="min-h-[42px] w-full rounded-[10px] border border-[#1e2836] bg-[#090d12] px-3 text-sm text-[#eef2f6] focus:border-[#f59e0b] focus:outline-none">
+                    {CAMERA_BRANDS.map((b) => <option key={b} value={b}>{b}</option>)}
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="sim-cam-id" className="mb-1 block text-xs font-semibold text-[#8b9bb0]">Mã camera (CAMERA_ID, tùy chọn)</label>
+                  <input id="sim-cam-id" value={camIdInput} onChange={(e) => setCamIdInput(e.target.value)} disabled={!!editingCamera} maxLength={48} placeholder="Tự tạo nếu để trống, ví dụ: cam_khach" className="min-h-[42px] w-full rounded-[10px] border border-[#1e2836] bg-[#090d12] px-3 font-mono text-sm text-[#eef2f6] disabled:opacity-60 focus:border-[#f59e0b] focus:outline-none" />
+                  <p className="mt-1.5 text-[11px] text-[#8b9bb0]">Link RTSP và mật khẩu chỉ lưu trong <code className="text-[#eef2f6]">camera_agent.env</code> trên máy LAN nhà bạn, không lưu trên VPS.</p>
+                </div>
+                {camError && <p className="rounded-[9px] border border-[#f87171]/40 bg-[#f87171]/12 px-3 py-2 text-xs text-[#fecaca]">{camError}</p>}
+                <div className="flex justify-end gap-2 pt-1">
+                  <button type="button" onClick={() => setShowCameraForm(false)} className="min-h-[38px] rounded-[10px] border border-[#1e2836] bg-[#151d28] px-3.5 text-xs font-semibold text-[#eef2f6]">Hủy</button>
+                  <button type="submit" className="min-h-[38px] rounded-[10px] bg-[#f59e0b] px-4 text-xs font-bold text-[#090d12] hover:bg-[#fbbf24]">{editingCamera ? 'Lưu thay đổi' : 'Thêm camera'}</button>
+                </div>
+              </form>
+            ) : (
+              <>
+                <div className="mb-3 flex flex-wrap gap-1.5">
+                  {cameras.map((cam) => {
+                    const isCur = activeCamera?.id === cam.id;
+                    return (
+                      <button
+                        key={cam.id}
+                        type="button"
+                        onClick={() => setActiveCameraId(cam.id)}
+                        className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-[10px] border px-2.5 text-xs font-semibold transition-colors ${
+                          isCur ? 'border-[#f59e0b]/55 bg-[#f59e0b]/15 text-[#eef2f6]' : 'border-[#1e2836] bg-[#151d28] text-[#8b9bb0] hover:text-[#eef2f6]'
+                        }`}
+                      >
+                        <span className={`h-2 w-2 rounded-full ${cam.online ? 'bg-[#34d399]' : 'bg-[#5d6c80]'}`} />
+                        <span>{cam.name}</span>
+                        <span className={`text-[11px] font-normal ${isCur ? 'text-[#fcd34d]' : 'text-[#5d6c80]'}`}>{cam.room}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {activeCamera ? (
+                  <>
+                    <div className="relative aspect-video w-full overflow-hidden rounded-[14px] border border-[#1e2836] bg-[#070a0f]">
+                      <img
+                        src={ROOM_PRESETS.find((r) => r.id === activeCamera.room)?.image ?? ALL_ROOMS_IMAGE}
+                        alt={`Khung hình xem thử ${activeCamera.name}`}
+                        className="h-full w-full object-cover"
+                      />
+                      <div className="absolute right-3 bottom-3 rounded-md bg-black/65 px-2 py-1 font-mono text-[11px] text-[#eef2f6] backdrop-blur-sm">
+                        {cameraClock} · {activeCamera.room} · Mô phỏng
+                      </div>
+                    </div>
+                    <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-[#8b9bb0]">
+                      <span className="inline-flex items-center gap-1.5">
+                        <span className={`h-2 w-2 rounded-full ${activeCamera.online ? 'bg-[#34d399]' : 'bg-[#5d6c80]'}`} />
+                        {activeCamera.online ? 'Đang phát mẫu trực tiếp' : 'Chưa kết nối camera_agent.py (mô phỏng)'}
+                      </span>
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingCamera(activeCamera);
+                            setCamName(activeCamera.name);
+                            setCamRoom(activeCamera.room);
+                            setCamBrand(activeCamera.brand);
+                            setCamIdInput(activeCamera.id);
+                            setCamError('');
+                            setShowCameraForm(true);
+                          }}
+                          className="min-h-[36px] rounded-[10px] border border-[#1e2836] bg-[#151d28] px-3 text-xs font-semibold text-[#eef2f6]"
+                        >
+                          Sửa
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCameras((prev) => prev.filter((c) => c.id !== activeCamera.id));
+                            pushEvent('camera', activeCamera.name, `Đã xóa camera ${activeCamera.name}`, `Khu vực: ${activeCamera.room}`);
+                          }}
+                          className="min-h-[36px] rounded-[10px] border border-[#f87171]/40 bg-[#f87171]/12 px-3 text-xs font-semibold text-[#fecaca]"
+                        >
+                          Xóa
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const camImg = ROOM_PRESETS.find((r) => r.id === activeCamera.room)?.image ?? ALL_ROOMS_IMAGE;
+                            pushEvent('camera', activeCamera.name, `Chụp trực tiếp từ ${activeCamera.name}`, `Khu vực: ${activeCamera.room} (xem thử)`, camImg, 'Chụp từ web');
+                            setShowCameraModal(false);
+                          }}
+                          className="min-h-[36px] rounded-[10px] bg-[#f59e0b] px-3.5 text-xs font-bold text-[#090d12] hover:bg-[#fbbf24]"
+                        >
+                          Chụp &amp; lưu ảnh
+                        </button>
+                      </div>
+                    </div>
+                    <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-[10px] border border-[#1e2836] bg-[#151d28] px-3 py-2 text-[11.5px] text-[#8b9bb0]">
+                      <span>Khu vực: <strong className="text-[#eef2f6]">{activeCamera.room}</strong> · Hãng: <strong className="text-[#eef2f6]">{activeCamera.brand}</strong></span>
+                      <span>
+                        Trong <code className="rounded bg-[#090d12] px-1.5 py-0.5 text-[#eef2f6]">camera_agent.env</code>:{' '}
+                        <code className="rounded bg-[#090d12] px-1.5 py-0.5 text-[#fcd34d]">CAMERA_ID=&quot;{activeCamera.id}&quot;</code>
+                      </span>
+                    </div>
+                  </>
+                ) : (
+                  <div className="rounded-[14px] border border-dashed border-[#2c3a4e] bg-[#090d12] px-4 py-10 text-center text-xs text-[#8b9bb0]">
+                    Chưa có camera nào. Bấm <strong>Thêm camera</strong> để khai báo theo từng khu vực.
+                  </div>
+                )}
+              </>
+            )}
           </div>
         </div>
       )}

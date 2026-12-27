@@ -516,6 +516,68 @@
       display: block; width: 100%; max-height: 70dvh; object-fit: contain;
       border-radius: 12px; background: #090d12; border: 1px solid var(--border);
     }
+    .cam-stage {
+      position: relative; width: 100%; aspect-ratio: 16 / 9;
+      background: #070a0f; border: 1px solid var(--border); border-radius: 14px; overflow: hidden;
+      display: flex; align-items: center; justify-content: center;
+    }
+    .cam-live-img { display: block; width: 100%; height: 100%; object-fit: contain; background: #070a0f; }
+    .cam-placeholder {
+      position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center;
+      justify-content: center; gap: 8px; padding: 20px; text-align: center; font-size: 13px; color: var(--muted);
+      background: rgba(7, 10, 15, 0.92);
+    }
+    .cam-status-row {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+      gap: 10px; margin-top: 12px; font-size: 12.5px; color: var(--muted);
+    }
+    .cam-status-dot {
+      display: inline-block; width: 8px; height: 8px; border-radius: 50%;
+      background: var(--muted-dim); margin-right: 6px; vertical-align: middle;
+    }
+    .cam-status-dot.is-online { background: var(--ok); }
+    .cam-switcher {
+      display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+      margin-bottom: 12px;
+    }
+    .cam-chip {
+      display: inline-flex; align-items: center; gap: 6px;
+      min-height: 34px; padding: 6px 11px; border-radius: 10px;
+      border: 1px solid var(--border); background: var(--surface-2);
+      color: var(--muted); font-size: 12.5px; font-weight: 600; cursor: pointer;
+      transition: border-color 150ms ease, color 150ms ease, background 150ms ease;
+    }
+    .cam-chip:hover { border-color: var(--border-strong); color: var(--text); }
+    .cam-chip.is-active {
+      border-color: var(--accent-border); background: var(--accent-soft); color: var(--text);
+    }
+    .cam-chip-meta { font-size: 11px; font-weight: 500; color: var(--muted); }
+    .cam-chip.is-active .cam-chip-meta { color: #fcd34d; }
+    .cam-chip-dot {
+      width: 7px; height: 7px; border-radius: 50%; background: var(--muted-dim); flex-shrink: 0;
+    }
+    .cam-chip-dot.is-online { background: var(--ok); }
+    .cam-meta-bar {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+      gap: 8px; margin-top: 10px; padding: 8px 11px;
+      border-radius: 10px; border: 1px solid var(--border); background: var(--surface-2);
+      font-size: 12px; color: var(--muted);
+    }
+    .cam-id-code {
+      font-family: var(--font-mono); color: var(--text);
+      padding: 2px 6px; border-radius: 6px; background: #090d12; border: 1px solid var(--border);
+    }
+    .cam-select {
+      width: 100%; min-height: 44px; padding: 0 12px; border-radius: 11px;
+      border: 1px solid var(--border); background: var(--bg); color: var(--text);
+      font-size: 14px; font-family: inherit;
+    }
+    .cam-select:focus { outline: none; border-color: var(--accent); }
+    .cam-empty-box {
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      gap: 10px; padding: 28px 16px; text-align: center; font-size: 13px; color: var(--muted);
+      border: 1px dashed var(--border-strong); border-radius: 14px; background: #090d12;
+    }
     .empty-state {
       display: flex; flex-direction: column; align-items: center; gap: 10px;
       padding: 32px 16px; text-align: center; font-size: 14px; color: var(--muted);
@@ -699,6 +761,14 @@
           <span class="hide-sm">Thêm</span>
         </button>
 
+        <button id="cameraBtn" class="btn-ghost" type="button" aria-label="Xem trực tiếp camera">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="m16 13 5.223 3.482a.5.5 0 0 0 .777-.416V7.87a.5.5 0 0 0-.752-.432L16 10.5" />
+            <rect x="2" y="6" width="14" height="12" rx="2" />
+          </svg>
+          <span class="hide-sm">Camera</span>
+        </button>
+
         <button id="tuyaBtn" class="btn-ghost" type="button" aria-label="Kết nối Tuya SDK">
           <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z" />
@@ -751,6 +821,7 @@
         </div>
       </div>
       <div class="room-hero-actions">
+        <button id="heroCamBtn" class="btn-ghost hidden" type="button">Xem camera</button>
         <button id="heroAddBtn" class="btn-ghost" type="button">+ Thêm thiết bị</button>
       </div>
     </section>
@@ -869,6 +940,97 @@
       </div>
       <img id="snapshotFullImg" class="snap-modal-img" alt="Ảnh chụp từ camera" />
       <p id="snapshotMeta" style="margin:10px 0 0;font-size:13px;color:var(--muted);"></p>
+    </div>
+  </div>
+
+  <!-- Modal Xem trực tiếp Camera (MJPEG nhiều camera) -->
+  <div id="cameraModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="cameraModalTitle">
+    <div class="modal-card" style="max-width:760px;">
+      <div class="modal-head">
+        <h2 id="cameraModalTitle" class="modal-title">Camera trực tiếp</h2>
+        <div style="display:flex;align-items:center;gap:8px;">
+          <button id="cameraAddOpenBtn" class="btn-ghost" type="button" style="min-height:36px;padding:6px 12px;font-size:12.5px;">+ Thêm camera</button>
+          <button id="cameraCloseBtn" class="icon-action" type="button" aria-label="Đóng">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12" /></svg>
+          </button>
+        </div>
+      </div>
+      <div id="cameraSwitcher" class="cam-switcher"></div>
+      <div id="cameraEmptyBox" class="cam-empty-box hidden">
+        <span>Chưa có camera nào được khai báo.</span>
+        <button id="cameraEmptyAddBtn" class="btn-primary" type="button">+ Thêm camera đầu tiên</button>
+      </div>
+      <div id="cameraActivePanel">
+        <div class="cam-stage">
+          <img id="cameraLiveImg" class="cam-live-img hidden" alt="Hình ảnh trực tiếp từ camera" />
+          <div id="cameraPlaceholder" class="cam-placeholder">
+            <span>Đang chờ khung hình từ <strong style="color:var(--text);">camera_agent.py</strong>...</span>
+            <span style="font-size:12px;">Chạy script trên máy cùng mạng WiFi camera để phát hình trực tiếp.</span>
+          </div>
+        </div>
+        <div class="cam-status-row">
+          <span>
+            <span id="cameraStatusDot" class="cam-status-dot" aria-hidden="true"></span>
+            <span id="cameraStatusText">Đang kiểm tra kết nối...</span>
+          </span>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button id="cameraReconnectBtn" class="btn-ghost" type="button">Kết nối lại</button>
+            <button id="cameraEditBtn" class="btn-ghost" type="button">Sửa</button>
+            <button id="cameraDeleteBtn" class="btn-ghost" type="button" style="color:#fecaca;border-color:rgba(248,113,113,0.4);">Xóa</button>
+            <button id="cameraCaptureBtn" class="btn-primary" type="button">Chụp &amp; lưu ảnh</button>
+          </div>
+        </div>
+        <div class="cam-meta-bar">
+          <span id="cameraMetaText">Khu vực: Sân vườn · Hãng: Yoosee</span>
+          <span>Đặt trong <code class="cam-id-code">camera_agent.env</code>: <code id="cameraCodeHint" class="cam-id-code">CAMERA_ID="cam_cong"</code></span>
+        </div>
+      </div>
+      <div id="cameraError" class="inline-error hidden" role="alert"><span id="cameraErrorMsg"></span></div>
+    </div>
+  </div>
+
+  <!-- Modal Thêm / Sửa camera -->
+  <div id="cameraFormModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="cameraFormTitle">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2 id="cameraFormTitle" class="modal-title">Thêm camera mới</h2>
+        <button id="cameraFormCloseBtn" class="icon-action" type="button" aria-label="Đóng">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12" /></svg>
+        </button>
+      </div>
+      <form id="cameraForm" class="field-stack">
+        <div>
+          <label for="camNameInput" class="field-label">Tên camera</label>
+          <input id="camNameInput" class="input" maxlength="80" required placeholder="Ví dụ: Camera phòng khách" />
+        </div>
+        <div>
+          <label for="camRoomInput" class="field-label">Khu vực</label>
+          <div id="camRoomPresets" class="room-presets"></div>
+          <input id="camRoomInput" class="input" maxlength="60" placeholder="Hoặc nhập khu vực khác" />
+        </div>
+        <div>
+          <label for="camBrandSelect" class="field-label">Hãng camera</label>
+          <select id="camBrandSelect" class="cam-select">
+            <option value="Yoosee">Yoosee</option>
+            <option value="Tapo">Tapo (TP-Link)</option>
+            <option value="Imou">Imou</option>
+            <option value="Ezviz">Ezviz</option>
+            <option value="Hikvision">Hikvision</option>
+            <option value="Dahua">Dahua</option>
+            <option value="Khác">Khác (RTSP chung)</option>
+          </select>
+        </div>
+        <div>
+          <label for="camIdInput" class="field-label">Mã camera (CAMERA_ID, tùy chọn)</label>
+          <input id="camIdInput" class="input" maxlength="48" placeholder="Tự tạo nếu để trống, ví dụ: cam_khach" style="font-family:var(--font-mono);" />
+          <p style="margin:6px 0 0;font-size:12px;color:var(--muted);">Link RTSP và mật khẩu camera chỉ lưu trong <code class="cam-id-code">camera_agent.env</code> trên máy LAN nhà bạn, không lưu trên VPS.</p>
+        </div>
+        <div id="cameraFormError" class="inline-error hidden" role="alert"><span id="cameraFormErrorMsg"></span></div>
+        <div class="modal-footer">
+          <button id="cameraFormCancelBtn" class="btn-ghost" type="button">Hủy</button>
+          <button id="cameraFormSaveBtn" class="btn-primary" type="submit">Lưu camera</button>
+        </div>
+      </form>
     </div>
   </div>
 
@@ -993,6 +1155,40 @@
 
       const addDeviceBtn = document.getElementById("addDeviceBtn");
       const heroAddBtn = document.getElementById("heroAddBtn");
+      const heroCamBtn = document.getElementById("heroCamBtn");
+      const cameraBtn = document.getElementById("cameraBtn");
+      const cameraModal = document.getElementById("cameraModal");
+      const cameraModalTitle = document.getElementById("cameraModalTitle");
+      const cameraSwitcher = document.getElementById("cameraSwitcher");
+      const cameraEmptyBox = document.getElementById("cameraEmptyBox");
+      const cameraEmptyAddBtn = document.getElementById("cameraEmptyAddBtn");
+      const cameraActivePanel = document.getElementById("cameraActivePanel");
+      const cameraAddOpenBtn = document.getElementById("cameraAddOpenBtn");
+      const cameraLiveImg = document.getElementById("cameraLiveImg");
+      const cameraPlaceholder = document.getElementById("cameraPlaceholder");
+      const cameraStatusDot = document.getElementById("cameraStatusDot");
+      const cameraStatusText = document.getElementById("cameraStatusText");
+      const cameraReconnectBtn = document.getElementById("cameraReconnectBtn");
+      const cameraEditBtn = document.getElementById("cameraEditBtn");
+      const cameraDeleteBtn = document.getElementById("cameraDeleteBtn");
+      const cameraCaptureBtn = document.getElementById("cameraCaptureBtn");
+      const cameraMetaText = document.getElementById("cameraMetaText");
+      const cameraCodeHint = document.getElementById("cameraCodeHint");
+      const cameraError = document.getElementById("cameraError");
+      const cameraErrorMsg = document.getElementById("cameraErrorMsg");
+      const cameraFormModal = document.getElementById("cameraFormModal");
+      const cameraFormTitle = document.getElementById("cameraFormTitle");
+      const cameraForm = document.getElementById("cameraForm");
+      const camNameInput = document.getElementById("camNameInput");
+      const camRoomPresets = document.getElementById("camRoomPresets");
+      const camRoomInput = document.getElementById("camRoomInput");
+      const camBrandSelect = document.getElementById("camBrandSelect");
+      const camIdInput = document.getElementById("camIdInput");
+      const cameraFormError = document.getElementById("cameraFormError");
+      const cameraFormErrorMsg = document.getElementById("cameraFormErrorMsg");
+      const cameraFormSaveBtn = document.getElementById("cameraFormSaveBtn");
+      let cameraStatusTimer = null;
+
       const tuyaBtn = document.getElementById("tuyaBtn");
       const tuyaBtnLabel = document.getElementById("tuyaBtnLabel");
       const refreshBtn = document.getElementById("refreshBtn");
@@ -1082,6 +1278,9 @@
       const tuyaErrorMsg = document.getElementById("tuyaErrorMsg");
 
       let allDevices = [];
+      let allCameras = [];
+      let activeCameraId = "";
+      let editingCameraId = "";
       let selectedRoom = "Tất cả";
       let addSelectedKind = "light";
       let renameSelectedKind = "light";
@@ -1363,8 +1562,8 @@
       function getAllRooms() {
         const known = new Set(ROOM_PRESETS.map(function (r) { return r.id; }));
         const extras = [];
-        allDevices.forEach(function (d) {
-          const r = String(d.room || "").trim();
+        allDevices.concat(allCameras).forEach(function (d) {
+          const r = String((d && d.room) || "").trim();
           if (r && !known.has(r)) {
             known.add(r);
             extras.push({ id: r, short: r, icon: "sun", glow: "rgba(56,189,248,0.14)", accent: "#38bdf8", image: "rooms/all.jpg" });
@@ -1431,6 +1630,7 @@
         roomHeroIcon.appendChild(createRoomIcon(cur.icon, 24));
         roomHeroIcon.style.color = cur.accent;
         roomHeroTitle.textContent = cur.id === "Tất cả" ? "Tất cả khu vực" : cur.id;
+        renderCameraRoomButton();
       }
 
       function renderRoomPresets(container, inputEl) {
@@ -1665,12 +1865,299 @@
         snapshotFullImg.removeAttribute("src");
       }
 
+      // ===== Live Camera Modal (MJPEG multi-camera with rooms) =====
+      function getRoomCameras(roomId) {
+        if (!roomId || roomId === "Tất cả") return allCameras.slice();
+        return allCameras.filter(function (c) { return String(c.room || "") === roomId; });
+      }
+      function getActiveCamera() {
+        if (!allCameras.length) return null;
+        return allCameras.find(function (c) { return c.id === activeCameraId; }) || allCameras[0];
+      }
+      function renderCameraRoomButton() {
+        if (selectedRoom === "Tất cả") {
+          heroCamBtn.classList.add("hidden");
+          return;
+        }
+        const list = getRoomCameras(selectedRoom);
+        if (list.length > 0) {
+          heroCamBtn.classList.remove("hidden");
+          heroCamBtn.textContent = list.length > 1 ? ("Xem " + list.length + " camera") : "Xem camera";
+        } else {
+          heroCamBtn.classList.add("hidden");
+        }
+      }
+      function renderCameraSwitcher() {
+        cameraSwitcher.textContent = "";
+        const active = getActiveCamera();
+        if (active) activeCameraId = active.id;
+        if (!allCameras.length) {
+          cameraEmptyBox.classList.remove("hidden");
+          cameraActivePanel.classList.add("hidden");
+          cameraModalTitle.textContent = "Quản lý camera";
+          return;
+        }
+        cameraEmptyBox.classList.add("hidden");
+        cameraActivePanel.classList.remove("hidden");
+        allCameras.forEach(function (cam) {
+          const isCur = active && cam.id === active.id;
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "cam-chip" + (isCur ? " is-active" : "");
+          const dot = document.createElement("span");
+          dot.className = "cam-chip-dot" + (cam.online ? " is-online" : "");
+          const nameSpan = document.createElement("span");
+          nameSpan.textContent = cam.name;
+          const metaSpan = document.createElement("span");
+          metaSpan.className = "cam-chip-meta";
+          metaSpan.textContent = cam.room || "Chưa gán";
+          btn.appendChild(dot);
+          btn.appendChild(nameSpan);
+          btn.appendChild(metaSpan);
+          btn.addEventListener("click", function () {
+            if (activeCameraId === cam.id) return;
+            activeCameraId = cam.id;
+            renderCameraSwitcher();
+            setCameraPlaceholder(true);
+            startCameraLiveStream();
+            refreshCameraStatus();
+          });
+          cameraSwitcher.appendChild(btn);
+        });
+        if (active) {
+          cameraModalTitle.textContent = active.name;
+          cameraMetaText.textContent = "Khu vực: " + (active.room || "Chưa gán") + " · Hãng: " + (active.brand || "Khác");
+          cameraCodeHint.textContent = 'CAMERA_ID="' + active.id + '"';
+        }
+      }
+      function stopCameraStatusPoll() {
+        if (cameraStatusTimer !== null) {
+          clearInterval(cameraStatusTimer);
+          cameraStatusTimer = null;
+        }
+      }
+      function setCameraPlaceholder(show) {
+        if (show) {
+          cameraPlaceholder.classList.remove("hidden");
+          cameraLiveImg.classList.add("hidden");
+        } else {
+          cameraPlaceholder.classList.add("hidden");
+          cameraLiveImg.classList.remove("hidden");
+        }
+      }
+      async function refreshCameraStatus() {
+        const active = getActiveCamera();
+        if (!active) return;
+        const targetId = active.id;
+        try {
+          const res = await apiRequest("api/camera/status?id=" + encodeURIComponent(targetId));
+          if (res.status === 401) { closeCameraModal(); handleUnauthorized(); return; }
+          if (!res.ok || !res.data || !res.data.camera) return;
+          if (activeCameraId !== targetId) return;
+          const st = res.data.camera;
+          const camInList = allCameras.find(function (c) { return c.id === targetId; });
+          if (camInList) {
+            camInList.online = !!st.online;
+            if (st.name) camInList.name = st.name;
+            if (st.room) camInList.room = st.room;
+            if (st.brand) camInList.brand = st.brand;
+          }
+          renderCameraSwitcher();
+          cameraModalTitle.textContent = st.name || st.camera_name || "Camera trực tiếp";
+          if (st.online) {
+            cameraStatusDot.classList.add("is-online");
+            cameraStatusText.textContent = "Trực tuyến · vừa nhận hình (" + (st.age_seconds != null ? st.age_seconds + "s trước" : "mới") + ")";
+            setCameraPlaceholder(false);
+          } else if (st.has_frame) {
+            cameraStatusDot.classList.remove("is-online");
+            cameraStatusText.textContent = "Tín hiệu tạm gián đoạn (" + Math.round(st.age_seconds || 0) + "s trước)";
+          } else {
+            cameraStatusDot.classList.remove("is-online");
+            cameraStatusText.textContent = "Chưa có tín hiệu từ camera_agent.py";
+            setCameraPlaceholder(true);
+          }
+        } catch (_e) {}
+      }
+      function startCameraLiveStream() {
+        setInlineError(cameraError, cameraErrorMsg, "");
+        const active = getActiveCamera();
+        if (!active) {
+          cameraLiveImg.removeAttribute("src");
+          setCameraPlaceholder(true);
+          return;
+        }
+        cameraLiveImg.src = "api/camera/live?id=" + encodeURIComponent(active.id) + "&t=" + Date.now();
+      }
+      function openCameraModal(camIdOverride) {
+        if (typeof camIdOverride === "string" && camIdOverride) {
+          activeCameraId = camIdOverride;
+        } else {
+          const roomCams = getRoomCameras(selectedRoom);
+          if (roomCams.length > 0 && !roomCams.some(function (c) { return c.id === activeCameraId; })) {
+            activeCameraId = roomCams[0].id;
+          } else if (!allCameras.some(function (c) { return c.id === activeCameraId; }) && allCameras.length > 0) {
+            activeCameraId = allCameras[0].id;
+          }
+        }
+        cameraModal.classList.remove("hidden");
+        renderCameraSwitcher();
+        setCameraPlaceholder(true);
+        startCameraLiveStream();
+        refreshCameraStatus();
+        stopCameraStatusPoll();
+        cameraStatusTimer = setInterval(refreshCameraStatus, 3000);
+      }
+      function closeCameraModal() {
+        stopCameraStatusPoll();
+        cameraModal.classList.add("hidden");
+        cameraLiveImg.removeAttribute("src");
+        setCameraPlaceholder(true);
+        setInlineError(cameraError, cameraErrorMsg, "");
+      }
+      async function captureLiveFrame() {
+        const active = getActiveCamera();
+        if (!active) return;
+        cameraCaptureBtn.disabled = true;
+        setInlineError(cameraError, cameraErrorMsg, "");
+        try {
+          const res = await apiRequest("api/camera/capture", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ id: active.id })
+          });
+          if (res.status === 401) { closeCameraModal(); handleUnauthorized(); return; }
+          if (!res.ok) {
+            setInlineError(cameraError, cameraErrorMsg, (res.data && res.data.error) || "Chụp ảnh thất bại.");
+            return;
+          }
+          await loadState({ manual: false });
+          closeCameraModal();
+        } catch (err) {
+          setInlineError(cameraError, cameraErrorMsg, err.message);
+        } finally {
+          cameraCaptureBtn.disabled = false;
+        }
+      }
+      function openCameraFormModal(cam) {
+        setInlineError(cameraFormError, cameraFormErrorMsg, "");
+        if (cam) {
+          editingCameraId = cam.id;
+          cameraFormTitle.textContent = "Chỉnh sửa camera";
+          camNameInput.value = cam.name || "";
+          camRoomInput.value = cam.room || "Sân vườn";
+          camBrandSelect.value = cam.brand || "Khác";
+          camIdInput.value = cam.id;
+          camIdInput.disabled = true;
+          cameraFormSaveBtn.textContent = "Lưu thay đổi";
+        } else {
+          editingCameraId = "";
+          cameraFormTitle.textContent = "Thêm camera mới";
+          camNameInput.value = "";
+          camRoomInput.value = selectedRoom !== "Tất cả" ? selectedRoom : "Phòng khách";
+          camBrandSelect.value = "Yoosee";
+          camIdInput.value = "";
+          camIdInput.disabled = false;
+          cameraFormSaveBtn.textContent = "Thêm camera";
+        }
+        renderRoomPresets(camRoomPresets, camRoomInput);
+        cameraFormModal.classList.remove("hidden");
+        camNameInput.focus();
+      }
+      function closeCameraFormModal() {
+        cameraFormModal.classList.add("hidden");
+        setInlineError(cameraFormError, cameraFormErrorMsg, "");
+      }
+      async function submitCameraForm(ev) {
+        ev.preventDefault();
+        const name = camNameInput.value.trim();
+        const room = camRoomInput.value.trim() || "Khác";
+        const brand = camBrandSelect.value || "Khác";
+        const customId = camIdInput.value.trim();
+        if (!name) {
+          setInlineError(cameraFormError, cameraFormErrorMsg, "Vui lòng nhập tên camera.");
+          return;
+        }
+        cameraFormSaveBtn.disabled = true;
+        setInlineError(cameraFormError, cameraFormErrorMsg, "");
+        try {
+          const isEdit = !!editingCameraId;
+          const payload = isEdit
+            ? { id: editingCameraId, name: name, room: room, brand: brand }
+            : { name: name, room: room, brand: brand, id: customId };
+          const res = await apiRequest(isEdit ? "api/cameras/update" : "api/cameras/add", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload)
+          });
+          if (res.status === 401) { closeCameraFormModal(); closeCameraModal(); handleUnauthorized(); return; }
+          if (!res.ok) {
+            setInlineError(cameraFormError, cameraFormErrorMsg, (res.data && res.data.error) || "Không thể lưu camera.");
+            return;
+          }
+          if (res.data && res.data.camera && res.data.camera.id) {
+            activeCameraId = res.data.camera.id;
+          }
+          if (Array.isArray(res.data && res.data.cameras)) {
+            allCameras = res.data.cameras;
+          }
+          closeCameraFormModal();
+          await loadState({ manual: false });
+          renderCameraSwitcher();
+          startCameraLiveStream();
+          refreshCameraStatus();
+        } catch (err) {
+          setInlineError(cameraFormError, cameraFormErrorMsg, err.message);
+        } finally {
+          cameraFormSaveBtn.disabled = false;
+        }
+      }
+      async function deleteActiveCamera() {
+        const active = getActiveCamera();
+        if (!active) return;
+        cameraDeleteBtn.disabled = true;
+        setInlineError(cameraError, cameraErrorMsg, "");
+        try {
+          const res = await apiRequest("api/cameras/delete", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ id: active.id })
+          });
+          if (res.status === 401) { closeCameraModal(); handleUnauthorized(); return; }
+          if (!res.ok) {
+            setInlineError(cameraError, cameraErrorMsg, (res.data && res.data.error) || "Không thể xóa camera.");
+            return;
+          }
+          activeCameraId = "";
+          if (Array.isArray(res.data && res.data.cameras)) {
+            allCameras = res.data.cameras;
+          }
+          await loadState({ manual: false });
+          renderCameraSwitcher();
+          setCameraPlaceholder(true);
+          startCameraLiveStream();
+          refreshCameraStatus();
+        } catch (err) {
+          setInlineError(cameraError, cameraErrorMsg, err.message);
+        } finally {
+          cameraDeleteBtn.disabled = false;
+        }
+      }
+
       function applyState(state) {
         if (!state) return;
         allDevices = Array.isArray(state.devices) ? state.devices : [];
+        if (Array.isArray(state.cameras)) {
+          allCameras = state.cameras;
+          if (!allCameras.some(function (c) { return c.id === activeCameraId; })) {
+            activeCameraId = allCameras.length ? allCameras[0].id : "";
+          }
+        }
         renderRoomsBar();
         renderDevices(allDevices);
         renderEvents(state.events);
+        if (!cameraModal.classList.contains("hidden")) {
+          renderCameraSwitcher();
+        }
         if (state.tuya) {
           currentTuyaStatus = state.tuya;
           updateTuyaUI();
@@ -2021,7 +2508,7 @@
         finally { loginSubmitBtn.disabled = false; loginSubmitLabel.textContent = "Đăng nhập"; }
       }
       async function handleLogout() {
-        disconnectSSE(); stopQrPolling();
+        disconnectSSE(); stopQrPolling(); closeCameraModal();
         logoutBtn.disabled = true;
         try { await apiRequest("api/logout", { method: "POST" }); } catch (_e) {}
         logoutBtn.disabled = false;
@@ -2069,6 +2556,29 @@
       addForm.addEventListener("submit", submitAdd);
       addRoomInput.addEventListener("input", function () { renderRoomPresets(addRoomPresets, addRoomInput); });
 
+      cameraBtn.addEventListener("click", function () { openCameraModal(""); });
+      heroCamBtn.addEventListener("click", function () {
+        const list = getRoomCameras(selectedRoom);
+        openCameraModal(list.length ? list[0].id : "");
+      });
+      cameraAddOpenBtn.addEventListener("click", function () { openCameraFormModal(null); });
+      cameraEmptyAddBtn.addEventListener("click", function () { openCameraFormModal(null); });
+      cameraEditBtn.addEventListener("click", function () {
+        const active = getActiveCamera();
+        if (active) openCameraFormModal(active);
+      });
+      cameraDeleteBtn.addEventListener("click", deleteActiveCamera);
+      document.getElementById("cameraCloseBtn").addEventListener("click", closeCameraModal);
+      cameraReconnectBtn.addEventListener("click", function () { startCameraLiveStream(); refreshCameraStatus(); });
+      cameraCaptureBtn.addEventListener("click", captureLiveFrame);
+      cameraLiveImg.addEventListener("load", function () { setCameraPlaceholder(false); });
+      cameraLiveImg.addEventListener("error", function () { setCameraPlaceholder(true); });
+
+      document.getElementById("cameraFormCloseBtn").addEventListener("click", closeCameraFormModal);
+      document.getElementById("cameraFormCancelBtn").addEventListener("click", closeCameraFormModal);
+      cameraForm.addEventListener("submit", submitCameraForm);
+      camRoomInput.addEventListener("input", function () { renderRoomPresets(camRoomPresets, camRoomInput); });
+
       tuyaBtn.addEventListener("click", openTuyaModal);
       refreshBtn.addEventListener("click", function () { loadState({ manual: true }); });
       retryBtn.addEventListener("click", function () { loadState({ manual: true }); connectSSE(); });
@@ -2092,13 +2602,15 @@
       tuyaRestoreBtn.addEventListener("click", restoreHiddenTuya);
       tuyaDisconnectBtn.addEventListener("click", disconnectTuya);
 
-      [addModal, renameModal, deleteModal, snapshotModal, tuyaModal].forEach(function (backdrop) {
+      [addModal, renameModal, deleteModal, snapshotModal, cameraModal, cameraFormModal, tuyaModal].forEach(function (backdrop) {
         backdrop.addEventListener("click", function (ev) {
           if (ev.target !== backdrop) return;
           if (backdrop === addModal) closeAddModal();
           if (backdrop === renameModal) closeRenameModal();
           if (backdrop === deleteModal) closeDeleteModal();
           if (backdrop === snapshotModal) closeSnapshotModal();
+          if (backdrop === cameraModal) closeCameraModal();
+          if (backdrop === cameraFormModal) closeCameraFormModal();
           if (backdrop === tuyaModal) closeTuyaModal();
         });
       });

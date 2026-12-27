@@ -31,7 +31,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
@@ -58,10 +58,16 @@ PBKDF2_ITERATIONS = 260_000
 MAX_BODY_BYTES = 64 * 1024  # 64 KB
 MAX_INGEST_BODY_BYTES = 3 * 1024 * 1024  # 3 MB (cho JSON + ảnh chụp JPEG base64)
 MAX_SNAPSHOT_BYTES = 2 * 1024 * 1024  # 2 MB sau giải mã
+MAX_LIVE_FRAME_BYTES = 768 * 1024  # 768 KB cho mỗi khung hình live MJPEG
 MAX_SNAPSHOT_FILES = 200
 SNAPSHOTS_DIR = DATA_DIR / "snapshots"
 SNAPSHOT_FILE_RE = re.compile(r"^[A-Za-z0-9_-]{8,80}\.jpg$")
 SNAPSHOT_REL_RE = re.compile(r"^api/snapshots/[A-Za-z0-9_-]{8,80}\.jpg$")
+LIVE_ONLINE_TIMEOUT_SECONDS = 15.0
+MAX_CAMERAS = 20
+DEFAULT_CAMERA_ID = "cam_cong"
+CAMERA_ID_RE = re.compile(r"^[a-zA-Z0-9_-]{2,48}$")
+ALLOWED_CAMERA_BRANDS = {"Yoosee", "Tapo", "Imou", "Ezviz", "Hikvision", "Dahua", "Khác"}
 MAX_EVENTS_RETURNED = 30
 SSE_HEARTBEAT_SECONDS = 20
 
@@ -103,6 +109,108 @@ LOGIN_FAILURES: dict[str, list[float]] = {}
 
 CONFIG: dict[str, Any] = {}
 TUYA: TuyaBridge | None = None
+
+
+class LiveCameraHub:
+    """Giữ khung hình JPEG mới nhất trong RAM theo từng camera_id để phát MJPEG trực tiếp."""
+
+    def __init__(self) -> None:
+        self._cond = threading.Condition()
+        self._slots: dict[str, dict[str, Any]] = {}
+
+    def _slot_locked(self, cam_id: str) -> dict[str, Any]:
+        slot = self._slots.get(cam_id)
+        if slot is None:
+            if len(self._slots) >= MAX_CAMERAS:
+                oldest_id = min(self._slots, key=lambda k: self._slots[k]["last_ts"])
+                if oldest_id != cam_id and self._slots[oldest_id]["viewers"] == 0:
+                    del self._slots[oldest_id]
+            slot = {
+                "frame": b"",
+                "seq": 0,
+                "last_ts": 0.0,
+                "last_iso": "",
+                "camera_name": "",
+                "viewers": 0,
+            }
+            self._slots[cam_id] = slot
+        return slot
+
+    def update(self, cam_id: str, jpeg_bytes: bytes, camera_name: str = "") -> int:
+        with self._cond:
+            slot = self._slot_locked(cam_id)
+            slot["frame"] = jpeg_bytes
+            slot["seq"] += 1
+            slot["last_ts"] = time.monotonic()
+            slot["last_iso"] = dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+            if camera_name:
+                slot["camera_name"] = camera_name[:80]
+            viewers = int(slot["viewers"])
+            self._cond.notify_all()
+            return viewers
+
+    def enter_viewer(self, cam_id: str) -> None:
+        with self._cond:
+            slot = self._slot_locked(cam_id)
+            slot["viewers"] += 1
+
+    def leave_viewer(self, cam_id: str) -> None:
+        with self._cond:
+            slot = self._slots.get(cam_id)
+            if slot is not None:
+                slot["viewers"] = max(0, int(slot["viewers"]) - 1)
+
+    def remove(self, cam_id: str) -> None:
+        with self._cond:
+            self._slots.pop(cam_id, None)
+            self._cond.notify_all()
+
+    def wait_next(self, cam_id: str, last_seq: int, timeout: float = 10.0) -> tuple[int, bytes]:
+        with self._cond:
+            slot = self._slots.get(cam_id)
+            cur_seq = int(slot["seq"]) if slot is not None else 0
+            if cur_seq == last_seq:
+                self._cond.wait(timeout=timeout)
+                slot = self._slots.get(cam_id)
+            if slot is None:
+                return 0, b""
+            return int(slot["seq"]), slot["frame"]
+
+    def get_latest(self, cam_id: str) -> tuple[bytes, str, str]:
+        with self._cond:
+            slot = self._slots.get(cam_id)
+            if slot is None:
+                return b"", "", ""
+            return slot["frame"], str(slot["camera_name"]), str(slot["last_iso"])
+
+    def status(self, cam_id: str = DEFAULT_CAMERA_ID) -> dict[str, Any]:
+        with self._cond:
+            slot = self._slots.get(cam_id)
+            if slot is None:
+                return {
+                    "id": cam_id,
+                    "online": False,
+                    "has_frame": False,
+                    "camera_name": "",
+                    "last_frame_ts": "",
+                    "age_seconds": None,
+                    "viewers": 0,
+                }
+            has_frame = bool(slot["frame"])
+            age = round(time.monotonic() - float(slot["last_ts"]), 1) if float(slot["last_ts"]) > 0 else None
+            online = has_frame and age is not None and age <= LIVE_ONLINE_TIMEOUT_SECONDS
+            return {
+                "id": cam_id,
+                "online": online,
+                "has_frame": has_frame,
+                "camera_name": str(slot["camera_name"]),
+                "last_frame_ts": str(slot["last_iso"]),
+                "age_seconds": age,
+                "viewers": int(slot["viewers"]),
+            }
+
+
+LIVE_CAMERA = LiveCameraHub()
 
 
 def log(message: str) -> None:
@@ -358,6 +466,14 @@ def init_db() -> None:
                 );
 
                 CREATE INDEX IF NOT EXISTS idx_events_id_desc ON events(id DESC);
+
+                CREATE TABLE IF NOT EXISTS cameras (
+                    id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    room TEXT NOT NULL DEFAULT 'Sân vườn',
+                    brand TEXT NOT NULL DEFAULT 'Khác',
+                    created_at TEXT NOT NULL
+                );
                 """
             )
 
@@ -402,6 +518,13 @@ def init_db() -> None:
                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     seed_devices,
+                )
+
+            camera_count = conn.execute("SELECT COUNT(*) FROM cameras").fetchone()[0]
+            if camera_count == 0:
+                conn.execute(
+                    "INSERT OR IGNORE INTO cameras (id, name, room, brand, created_at) VALUES (?, ?, ?, ?, ?)",
+                    (DEFAULT_CAMERA_ID, "Camera Yoosee cổng", "Sân vườn", "Yoosee", utc_now_iso()),
                 )
             conn.commit()
         finally:
@@ -578,11 +701,43 @@ def fetch_hidden_tuya_count(conn: sqlite3.Connection) -> int:
     return int(conn.execute("SELECT COUNT(*) FROM hidden_tuya_devices").fetchone()[0])
 
 
+def fetch_cameras(conn: sqlite3.Connection) -> list[dict[str, Any]]:
+    rows = conn.execute(
+        "SELECT id, name, room, brand, created_at FROM cameras ORDER BY room ASC, name ASC, id ASC"
+    ).fetchall()
+    result: list[dict[str, Any]] = []
+    for r in rows:
+        cam_id = r["id"]
+        st = LIVE_CAMERA.status(cam_id)
+        result.append(
+            {
+                "id": cam_id,
+                "name": r["name"],
+                "room": r["room"],
+                "brand": r["brand"],
+                "created_at": r["created_at"],
+                "online": st["online"],
+                "has_frame": st["has_frame"],
+                "age_seconds": st["age_seconds"],
+                "last_frame_ts": st["last_frame_ts"],
+                "viewers": st["viewers"],
+            }
+        )
+    return result
+
+
+def slugify_camera_id(name: str) -> str:
+    raw = re.sub(r"[^a-zA-Z0-9]+", "_", name.lower()).strip("_")[:24]
+    suffix = secrets.token_hex(3)
+    return f"cam_{raw}_{suffix}" if raw else f"cam_{suffix}"
+
+
 def build_full_state() -> dict[str, Any]:
     conn = open_db()
     try:
         devices = fetch_devices(conn)
         events = fetch_recent_events(conn, MAX_EVENTS_RETURNED)
+        cameras = fetch_cameras(conn)
         hidden_count = fetch_hidden_tuya_count(conn)
     finally:
         conn.close()
@@ -591,6 +746,7 @@ def build_full_state() -> dict[str, Any]:
     return {
         "devices": devices,
         "events": events,
+        "cameras": cameras,
         "tuya": tuya_status,
         "ts": utc_now_iso(),
     }
@@ -635,20 +791,7 @@ def insert_event_record(
     }
 
 
-def save_snapshot_b64(b64_data: str) -> tuple[str | None, str | None]:
-    raw_b64 = b64_data.strip()
-    # Cho phép tiền tố data URL chuẩn nhưng vẫn kiểm tra chữ ký JPEG nhị phân bên dưới
-    if raw_b64.startswith("data:"):
-        comma = raw_b64.find(",")
-        if comma == -1:
-            return None, "Ảnh snapshot_b64 không hợp lệ."
-        raw_b64 = raw_b64[comma + 1 :].strip()
-    if len(raw_b64) > (MAX_SNAPSHOT_BYTES * 4) // 3 + 16:
-        return None, "Ảnh chụp quá lớn (tối đa 2 MB)."
-    try:
-        img_bytes = base64.b64decode(raw_b64, validate=True)
-    except Exception:
-        return None, "Dữ liệu base64 của ảnh chụp không hợp lệ."
+def save_snapshot_bytes(img_bytes: bytes) -> tuple[str | None, str | None]:
     if not img_bytes or len(img_bytes) > MAX_SNAPSHOT_BYTES:
         return None, "Dung lượng ảnh chụp không hợp lệ (tối đa 2 MB)."
     if not (img_bytes.startswith(b"\xff\xd8\xff") and img_bytes.endswith(b"\xff\xd9")):
@@ -683,6 +826,23 @@ def save_snapshot_b64(b64_data: str) -> tuple[str | None, str | None]:
         except OSError:
             pass
     return f"api/snapshots/{filename}", None
+
+
+def save_snapshot_b64(b64_data: str) -> tuple[str | None, str | None]:
+    raw_b64 = b64_data.strip()
+    # Cho phép tiền tố data URL chuẩn nhưng vẫn kiểm tra chữ ký JPEG nhị phân bên dưới
+    if raw_b64.startswith("data:"):
+        comma = raw_b64.find(",")
+        if comma == -1:
+            return None, "Ảnh snapshot_b64 không hợp lệ."
+        raw_b64 = raw_b64[comma + 1 :].strip()
+    if len(raw_b64) > (MAX_SNAPSHOT_BYTES * 4) // 3 + 16:
+        return None, "Ảnh chụp quá lớn (tối đa 2 MB)."
+    try:
+        img_bytes = base64.b64decode(raw_b64, validate=True)
+    except Exception:
+        return None, "Dữ liệu base64 của ảnh chụp không hợp lệ."
+    return save_snapshot_bytes(img_bytes)
 
 
 def validate_event_payload(body: dict[str, Any], default_source: str) -> tuple[dict[str, str] | None, str | None]:
@@ -1069,6 +1229,73 @@ class QuanGiaHandler(BaseHTTPRequestHandler):
             self.send_snapshot_image(path[len("/api/snapshots/"):])
             return
 
+        if path == "/api/cameras":
+            if not self.require_auth():
+                return
+            conn = open_db()
+            try:
+                cameras = fetch_cameras(conn)
+            finally:
+                conn.close()
+            self.send_json(HTTPStatus.OK, {"ok": True, "cameras": cameras})
+            return
+
+        if path == "/api/camera/status":
+            if not self.require_auth():
+                return
+            cam_id = self.get_query_camera_id()
+            st = LIVE_CAMERA.status(cam_id)
+            conn = open_db()
+            try:
+                row = conn.execute("SELECT name, room, brand FROM cameras WHERE id = ?", (cam_id,)).fetchone()
+            finally:
+                conn.close()
+            if row is not None:
+                st["camera_name"] = row["name"]
+                st["room"] = row["room"]
+                st["brand"] = row["brand"]
+            elif not st["camera_name"]:
+                st["camera_name"] = cam_id
+            self.send_json(HTTPStatus.OK, {"ok": True, "camera": st})
+            return
+
+        if path == "/api/camera/snapshot":
+            if not self.require_auth():
+                return
+            cam_id = self.get_query_camera_id()
+            frame, _cam_name, _last_iso = LIVE_CAMERA.get_latest(cam_id)
+            if not frame:
+                self.send_json(HTTPStatus.NOT_FOUND, {"error": "Chưa có khung hình từ camera."})
+                return
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", "image/jpeg")
+            self.send_header("Content-Length", str(len(frame)))
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(frame)
+            return
+
+        if path == "/api/camera/live":
+            if not self.require_auth():
+                return
+            cam_id = self.get_query_camera_id()
+            self.handle_camera_live(cam_id)
+            return
+
+        if path == "/api/assistant/status":
+            if not self.require_api_key():
+                return
+            conn = open_db()
+            try:
+                devices = fetch_devices(conn)
+                cameras = fetch_cameras(conn)
+                events = fetch_recent_events(conn, 10)
+            finally:
+                conn.close()
+            self.send_json(HTTPStatus.OK, {"ok": True, "devices": devices, "cameras": cameras, "events": events})
+            return
+
         if path.startswith("/api/"):
             self.send_json(HTTPStatus.NOT_FOUND, {"error": "Không tìm thấy API."})
             return
@@ -1111,6 +1338,245 @@ class QuanGiaHandler(BaseHTTPRequestHandler):
         finally:
             SSE_HUB.unsubscribe(q)
 
+    def require_api_key(self) -> bool:
+        provided_key = self.headers.get("X-Api-Key", "").strip()
+        expected_key = str(CONFIG.get("api_key", ""))
+        if not provided_key or not expected_key or not hmac.compare_digest(provided_key, expected_key):
+            self.send_json(HTTPStatus.UNAUTHORIZED, {"error": "API key không hợp lệ."})
+            return False
+        return True
+
+    def get_query_camera_id(self) -> str:
+        qs = parse_qs(urlparse(self.path).query)
+        raw_id = (qs.get("id", [DEFAULT_CAMERA_ID])[0] or DEFAULT_CAMERA_ID).strip()
+        return raw_id if CAMERA_ID_RE.match(raw_id) else DEFAULT_CAMERA_ID
+
+    def handle_camera_live(self, cam_id: str = DEFAULT_CAMERA_ID) -> None:
+        """Luồng MJPEG thời gian thực đọc từ RAM theo từng camera (không lưu đĩa, yêu cầu đăng nhập)."""
+        boundary = b"qgframe"
+        self.close_connection = True
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=qgframe")
+        self.send_header("Cache-Control", "no-cache, no-store, must-revalidate")
+        self.send_header("Pragma", "no-cache")
+        self.send_header("Connection", "close")
+        self.send_header("X-Accel-Buffering", "no")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.end_headers()
+
+        LIVE_CAMERA.enter_viewer(cam_id)
+        last_seq = 0
+        try:
+            while True:
+                if not self.is_authenticated():
+                    break
+                seq, frame = LIVE_CAMERA.wait_next(cam_id, last_seq, timeout=10.0)
+                if not frame:
+                    continue
+                if seq == last_seq:
+                    continue
+                last_seq = seq
+                header = (
+                    b"--" + boundary + b"\r\n"
+                    b"Content-Type: image/jpeg\r\n"
+                    + f"Content-Length: {len(frame)}\r\n\r\n".encode("ascii")
+                )
+                self.wfile.write(header)
+                self.wfile.write(frame)
+                self.wfile.write(b"\r\n")
+                self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError, TimeoutError, OSError):
+            pass
+        finally:
+            LIVE_CAMERA.leave_viewer(cam_id)
+
+    def handle_camera_frame_upload(self) -> None:
+        if not self.require_api_key():
+            return
+
+        raw_len = self.headers.get("Content-Length", "").strip()
+        try:
+            content_length = int(raw_len)
+        except ValueError:
+            self.send_json(HTTPStatus.BAD_REQUEST, {"error": "Content-Length không hợp lệ."})
+            return
+        if content_length <= 0 or content_length > MAX_LIVE_FRAME_BYTES:
+            self.send_json(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {"error": "Khung hình không hợp lệ (tối đa 768 KB)."})
+            return
+
+        frame = self.rfile.read(content_length)
+        self._body_consumed = True
+        if not (frame.startswith(b"\xff\xd8\xff") and frame.endswith(b"\xff\xd9")):
+            self.send_json(HTTPStatus.BAD_REQUEST, {"error": "Chỉ chấp nhận khung hình JPEG."})
+            return
+
+        raw_cam_id = self.headers.get("X-Camera-Id", DEFAULT_CAMERA_ID).strip()
+        cam_id = raw_cam_id if CAMERA_ID_RE.match(raw_cam_id) else DEFAULT_CAMERA_ID
+        cam_name = clean_text(unquote(self.headers.get("X-Camera-Name", "")), 80, "")
+        viewers = LIVE_CAMERA.update(cam_id, frame, cam_name)
+        self.send_json(HTTPStatus.OK, {"ok": True, "camera_id": cam_id, "viewers": viewers})
+
+    def handle_camera_capture(self) -> None:
+        body, err, status = self.read_json_body()
+        if err or body is None:
+            self.send_json(status, {"error": err or "Dữ liệu không hợp lệ."})
+            return
+        raw_id = clean_text(body.get("id"), 48, DEFAULT_CAMERA_ID) or DEFAULT_CAMERA_ID
+        cam_id = raw_id if CAMERA_ID_RE.match(raw_id) else DEFAULT_CAMERA_ID
+
+        frame, live_name, _last_iso = LIVE_CAMERA.get_latest(cam_id)
+        if not frame:
+            self.send_json(HTTPStatus.CONFLICT, {"error": "Chưa có hình trực tiếp từ camera này để chụp."})
+            return
+        snap_rel, snap_err = save_snapshot_bytes(frame)
+        if snap_err or not snap_rel:
+            self.send_json(HTTPStatus.BAD_REQUEST, {"error": snap_err or "Không lưu được ảnh chụp."})
+            return
+        with DB_WRITE_LOCK:
+            conn = open_db()
+            try:
+                row = conn.execute("SELECT name, room FROM cameras WHERE id = ?", (cam_id,)).fetchone()
+                cam_name = row["name"] if row is not None else (live_name or cam_id)
+                cam_room = row["room"] if row is not None else ""
+                detail = f"{cam_room} · Lưu thủ công từ xem trực tiếp" if cam_room else "Lưu thủ công từ màn hình xem trực tiếp"
+                event = insert_event_record(
+                    conn,
+                    event_type="camera",
+                    source=cam_name,
+                    title=f"Chụp trực tiếp từ {cam_name}",
+                    detail=detail,
+                    person="Chụp từ web",
+                    snapshot=snap_rel,
+                )
+                conn.commit()
+            finally:
+                conn.close()
+        broadcast_state("camera:capture")
+        self.send_json(HTTPStatus.CREATED, {"ok": True, "event": event})
+
+    def handle_cameras_add(self) -> None:
+        body, err, status = self.read_json_body()
+        if err or body is None:
+            self.send_json(status, {"error": err or "Dữ liệu không hợp lệ."})
+            return
+        name = clean_text(body.get("name"), 80, "")
+        room = clean_text(body.get("room"), 60, "Sân vườn") or "Sân vườn"
+        brand = clean_text(body.get("brand"), 32, "Khác") or "Khác"
+        if brand not in ALLOWED_CAMERA_BRANDS:
+            brand = "Khác"
+        if not name:
+            self.send_json(HTTPStatus.BAD_REQUEST, {"error": "Tên camera không được để trống."})
+            return
+        raw_id = clean_text(body.get("id"), 48, "")
+        cam_id = raw_id if (raw_id and CAMERA_ID_RE.match(raw_id)) else slugify_camera_id(name)
+
+        with DB_WRITE_LOCK:
+            conn = open_db()
+            try:
+                count = conn.execute("SELECT COUNT(*) FROM cameras").fetchone()[0]
+                if count >= MAX_CAMERAS:
+                    self.send_json(HTTPStatus.BAD_REQUEST, {"error": f"Đã đạt giới hạn tối đa {MAX_CAMERAS} camera."})
+                    return
+                if conn.execute("SELECT 1 FROM cameras WHERE id = ?", (cam_id,)).fetchone() is not None:
+                    cam_id = slugify_camera_id(name)
+                now = utc_now_iso()
+                conn.execute(
+                    "INSERT INTO cameras (id, name, room, brand, created_at) VALUES (?, ?, ?, ?, ?)",
+                    (cam_id, name, room, brand, now),
+                )
+                insert_event_record(
+                    conn,
+                    event_type="camera",
+                    source="web",
+                    title=f"Thêm camera {name}",
+                    detail=f"{room} · {brand} · mã {cam_id}",
+                )
+                conn.commit()
+            finally:
+                conn.close()
+        broadcast_state("camera:add")
+        self.send_json(
+            HTTPStatus.CREATED,
+            {
+                "ok": True,
+                "camera": {"id": cam_id, "name": name, "room": room, "brand": brand, "online": False, "has_frame": False},
+            },
+        )
+
+    def handle_cameras_update(self) -> None:
+        body, err, status = self.read_json_body()
+        if err or body is None:
+            self.send_json(status, {"error": err or "Dữ liệu không hợp lệ."})
+            return
+        cam_id = clean_text(body.get("id"), 48, "")
+        name = clean_text(body.get("name"), 80, "")
+        room = clean_text(body.get("room"), 60, "")
+        brand = clean_text(body.get("brand"), 32, "")
+        if not cam_id or not CAMERA_ID_RE.match(cam_id):
+            self.send_json(HTTPStatus.BAD_REQUEST, {"error": "Mã camera không hợp lệ."})
+            return
+        if not name:
+            self.send_json(HTTPStatus.BAD_REQUEST, {"error": "Tên camera không được để trống."})
+            return
+
+        with DB_WRITE_LOCK:
+            conn = open_db()
+            try:
+                row = conn.execute("SELECT id, name, room, brand FROM cameras WHERE id = ?", (cam_id,)).fetchone()
+                if row is None:
+                    self.send_json(HTTPStatus.NOT_FOUND, {"error": "Không tìm thấy camera."})
+                    return
+                final_room = room or row["room"]
+                final_brand = brand if brand in ALLOWED_CAMERA_BRANDS else row["brand"]
+                conn.execute(
+                    "UPDATE cameras SET name = ?, room = ?, brand = ? WHERE id = ?",
+                    (name, final_room, final_brand, cam_id),
+                )
+                insert_event_record(
+                    conn,
+                    event_type="camera",
+                    source="web",
+                    title=f"Cập nhật camera {name}",
+                    detail=f"{final_room} · {final_brand}",
+                )
+                conn.commit()
+            finally:
+                conn.close()
+        broadcast_state("camera:update")
+        self.send_json(HTTPStatus.OK, {"ok": True, "camera": {"id": cam_id, "name": name, "room": final_room, "brand": final_brand}})
+
+    def handle_cameras_delete(self) -> None:
+        body, err, status = self.read_json_body()
+        if err or body is None:
+            self.send_json(status, {"error": err or "Dữ liệu không hợp lệ."})
+            return
+        cam_id = clean_text(body.get("id"), 48, "")
+        if not cam_id or not CAMERA_ID_RE.match(cam_id):
+            self.send_json(HTTPStatus.BAD_REQUEST, {"error": "Mã camera không hợp lệ."})
+            return
+
+        with DB_WRITE_LOCK:
+            conn = open_db()
+            try:
+                row = conn.execute("SELECT name, room FROM cameras WHERE id = ?", (cam_id,)).fetchone()
+                if row is None:
+                    self.send_json(HTTPStatus.NOT_FOUND, {"error": "Không tìm thấy camera."})
+                    return
+                conn.execute("DELETE FROM cameras WHERE id = ?", (cam_id,))
+                insert_event_record(
+                    conn,
+                    event_type="camera",
+                    source="web",
+                    title=f"Xóa camera {row['name']}",
+                    detail=f"{row['room']} · mã {cam_id}",
+                )
+                conn.commit()
+            finally:
+                conn.close()
+        LIVE_CAMERA.remove(cam_id)
+        broadcast_state("camera:delete")
+        self.send_json(HTTPStatus.OK, {"ok": True, "deleted_id": cam_id})
+
     def do_POST(self) -> None:
         self._body_consumed = False
         path = self.normalize_path()
@@ -1135,6 +1601,16 @@ class QuanGiaHandler(BaseHTTPRequestHandler):
             self.handle_ingest()
             return
 
+        if path == "/api/camera/frame":
+            self.handle_camera_frame_upload()
+            return
+
+        if path == "/api/assistant/devices/set":
+            if not self.require_api_key():
+                return
+            self.handle_devices_set()
+            return
+
         # Tất cả API POST còn lại yêu cầu đăng nhập + kiểm tra CSRF Origin
         if path in (
             "/api/devices/add",
@@ -1142,6 +1618,10 @@ class QuanGiaHandler(BaseHTTPRequestHandler):
             "/api/devices/rename",
             "/api/devices/delete",
             "/api/events",
+            "/api/cameras/add",
+            "/api/cameras/update",
+            "/api/cameras/delete",
+            "/api/camera/capture",
             "/api/tuya/qr/start",
             "/api/tuya/qr/poll",
             "/api/tuya/sync",
@@ -1164,6 +1644,14 @@ class QuanGiaHandler(BaseHTTPRequestHandler):
                 self.handle_devices_delete()
             elif path == "/api/events":
                 self.handle_create_event(default_source="web")
+            elif path == "/api/cameras/add":
+                self.handle_cameras_add()
+            elif path == "/api/cameras/update":
+                self.handle_cameras_update()
+            elif path == "/api/cameras/delete":
+                self.handle_cameras_delete()
+            elif path == "/api/camera/capture":
+                self.handle_camera_capture()
             elif path == "/api/tuya/qr/start":
                 self.handle_tuya_qr_start()
             elif path == "/api/tuya/qr/poll":
