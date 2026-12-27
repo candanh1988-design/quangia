@@ -1,0 +1,68 @@
+name: Deploy to VPS
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "deploy/quangia/server.py"
+      - "deploy/quangia/tuya_bridge.py"
+      - "deploy/quangia/camera_agent.py"
+      - "deploy/quangia/web/**"
+      - ".github/workflows/deploy-vps.yml"
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check VPS secrets
+        id: check_secrets
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+        run: |
+          if [ -z "$VPS_HOST" ] || [ -z "$VPS_USER" ] || [ -z "$VPS_SSH_KEY" ]; then
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "Chưa cấu hình Secrets (VPS_HOST, VPS_USER, VPS_SSH_KEY) — bỏ qua bước deploy VPS."
+          else
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Configure SSH key
+        if: steps.check_secrets.outputs.configured == 'true'
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_PORT: ${{ secrets.VPS_PORT || '22' }}
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$VPS_SSH_KEY" > ~/.ssh/id_deploy
+          chmod 600 ~/.ssh/id_deploy
+          ssh-keyscan -p "$VPS_PORT" -H "$VPS_HOST" >> ~/.ssh/known_hosts
+
+      - name: Sync code to /opt/quangia (preserving config and data)
+        if: steps.check_secrets.outputs.configured == 'true'
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_PORT: ${{ secrets.VPS_PORT || '22' }}
+        run: |
+          SSH_OPTS="-i ~/.ssh/id_deploy -p $VPS_PORT -o StrictHostKeyChecking=yes"
+          scp $SSH_OPTS \
+            deploy/quangia/server.py \
+            deploy/quangia/tuya_bridge.py \
+            deploy/quangia/camera_agent.py \
+            "$VPS_USER@$VPS_HOST:/opt/quangia/"
+          rsync -avz --delete -e "ssh $SSH_OPTS" \
+            deploy/quangia/web/ \
+            "$VPS_USER@$VPS_HOST:/opt/quangia/web/"
+          ssh $SSH_OPTS "$VPS_USER@$VPS_HOST" "sudo systemctl restart quangia && sudo systemctl is-active quangia"
+
+      - name: Cleanup SSH key
+        if: always()
+        run: rm -f ~/.ssh/id_deploy

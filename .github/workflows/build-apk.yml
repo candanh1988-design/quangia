@@ -1,0 +1,106 @@
+name: Build Android APK
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "deploy/quangia/flutter_app/**"
+      - ".github/workflows/build-apk.yml"
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: deploy/quangia/flutter_app
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Ensure Android platform and permissions
+        run: |
+          if [ ! -d "android" ]; then
+            flutter create --platforms=android .
+          fi
+          python3 - <<'PY'
+          import re
+          from pathlib import Path
+
+          manifest = Path("android/app/src/main/AndroidManifest.xml")
+          text = manifest.read_text(encoding="utf-8")
+
+          if "android.permission.INTERNET" not in text:
+              text = text.replace(
+                  "<application",
+                  '    <uses-permission android:name="android.permission.INTERNET" />\n    <application',
+                  1,
+              )
+
+          if "android:usesCleartextTraffic" not in text:
+              text = text.replace(
+                  "<application",
+                  '<application\n        android:usesCleartextTraffic="true"',
+                  1,
+              )
+
+          if re.search(r'android:label="[^"]*"', text):
+              text = re.sub(
+                  r'android:label="[^"]*"',
+                  'android:label="MÁY TÍNH MŨI NÉ SMART"',
+                  text,
+                  count=1,
+              )
+          else:
+              text = text.replace(
+                  "<application",
+                  '<application\n        android:label="MÁY TÍNH MŨI NÉ SMART"',
+                  1,
+              )
+
+          manifest.write_text(text, encoding="utf-8")
+          print("AndroidManifest.xml updated OK")
+          PY
+
+      - name: Install packages and generate launcher icon (if configured)
+        run: |
+          flutter pub get
+          if [ -f "assets/icon/app_icon.png" ] && grep -q "flutter_launcher_icons:" pubspec.yaml; then
+            dart run flutter_launcher_icons
+          fi
+
+      - name: Build release APK
+        run: flutter build apk --release
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: quangia-nha-release-apk
+          path: deploy/quangia/flutter_app/build/app/outputs/flutter-apk/app-release.apk
+          retention-days: 30
+
+      - name: Publish GitHub Release on version tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          name: "MÁY TÍNH MŨI NÉ SMART ${{ github.ref_name }}"
+          files: deploy/quangia/flutter_app/build/app/outputs/flutter-apk/app-release.apk
+          generate_release_notes: true

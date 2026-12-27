@@ -61,6 +61,7 @@ class ApiService {
   static const _kCookie = 'qg_session_cookie';
   static const _kAiUrl = 'qg_ai_server_url';
   static const _kApiKey = 'qg_assistant_api_key';
+  static const _kRooms = 'qg_custom_rooms_v1';
   static const _kRtspPrefix = 'qg_rtsp_';
   static const _kProtoPrefix = 'qg_rtsp_proto_';
 
@@ -75,6 +76,16 @@ class ApiService {
     sessionCookie = prefs.getString(_kCookie) ?? '';
     aiServerUrl = (prefs.getString(_kAiUrl) ?? '').trim();
     assistantApiKey = (prefs.getString(_kApiKey) ?? '').trim();
+  }
+
+  Future<String?> loadRoomsJson() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getString(_kRooms);
+  }
+
+  Future<void> saveRoomsJson(String jsonStr) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_kRooms, jsonStr);
   }
 
   Future<void> saveBaseUrl(String url) async {

@@ -11,7 +11,7 @@
 
 ### A. Giao diện Web xem thử (`src/App.tsx`) & Web VPS (`deploy/quangia/web/index.html`)
 - Thiết kế tối gọn đúng theo ảnh mẫu:
-  - Thanh đầu trang: logo + tiêu đề **`HỆ THỐNG NHÀ THÔNG MINH MÁY TÍNH MŨI NÉ`** (đã cập nhật trên bản web xem thử `src/App.tsx`), nút `Cài ứng dụng`, `+ Thêm`, `Camera`, `Tuya · Đã nối`, làm mới, `Đăng xuất`.
+  - Thanh đầu trang: logo + tiêu đề **`MÁY TÍNH MŨI NÉ SMART`** (đã đồng bộ trên web xem thử `src/App.tsx` và app Flutter APK), nút **`Cấu hình` (⚙️)** và **`Đăng xuất`**.
   - Hàng chọn khu vực hình tròn: `Tất cả`, `Khách`, `Bếp`, `Tắm`, `Ngủ`, `Vườn`.
   - Banner ảnh nền thay đổi theo từng khu vực (6 ảnh trong `web/rooms/`).
   - Dòng trạng thái trực tiếp (`Trực tiếp · Cập nhật HH:MM:SS`).
@@ -26,6 +26,13 @@
   - Khi **tắt**: thẻ kính trong suốt tối nhẹ, không đổ màu nền, vạch đáy mờ.
   - Khi **bật**: toàn bộ thẻ sáng chuyển sắc từ dưới lên theo đúng màu thiết bị (xanh dương/ngọc cho quạt/máy lạnh/máy giặt, cam/vàng cho đèn/nồi cơm, xanh lá cho công tắc/tưới cây, tím cho TV...), kèm viền sáng đáy và thanh đèn nhỏ ở cạnh dưới (giữ nguyên toàn bộ icon, công tắc I/O và nút bút chì sửa tên).
 - Đã tối ưu hiển thị điện thoại trên web xem thử (`src/App.tsx`, `src/index.css`): tiêu đề không bị cắt mép phải, hàng nút trên gọn 1 hàng, 6 icon khu vực gọn 1 hàng, ẩn thanh cuộn ngang trắng và đặt `color-scheme: dark`.
+- Đã mở rộng ảnh banner khu vực (`260px+` mobile / `320px+` desktop trên web) và **đưa toàn bộ thẻ thiết bị kính phát sáng thu gọn vào nổi ngay bên trong ảnh khu vực** (cả web xem thử lẫn Flutter APK) cùng 2 nút nhỏ `Camera` / `Thêm` ở góc trên phải ảnh.
+- **Gom gọn thanh đầu trang & Quản lý khu vực (trên cả Web xem thử & Flutter APK):**
+  - Thanh đầu trang rút gọn còn **1 hàng duy nhất**: logo + tiêu đề + nút **`Cấu hình` (⚙️)** + **`Đăng xuất`**.
+  - Hộp thoại **Cấu hình hệ thống** chia 3 tab rõ ràng: **Chung** (chứa `Thêm thiết bị`, `Camera`, `Kết nối Tuya`, `Làm mới dữ liệu`, `Cài ứng dụng` trên web, lối tắt `Quản lý khu vực`), **Khu vực** (**thêm / sửa tên / đổi nhãn ngắn / đổi biểu tượng / màu nhấn / ảnh nền / xóa khu vực có xác nhận**, tự chuyển thiết bị/camera sang khu vực còn lại và lưu cục bộ qua `localStorage` / `SharedPreferences`), và **AI & API**.
+- **Thu nhỏ công tắc & Đặt khung video camera ngay trong trang khu vực (cả Web xem thử & Flutter APK):**
+  - Thu gọn thêm thẻ công tắc kính phát sáng (`96–106px` trên web, `98px` trên APK, ô icon `28–32px`, nút gạt `36×19px`).
+  - Khu vực nào có camera đã kết nối sẽ tự hiện **khung video camera tỷ lệ 16:9** (`max-h 250px/310px` web, `225px` APK) ngay bên dưới khung ảnh phòng, hỗ trợ chuyển nhanh giữa nhiều camera (`Cam 1`, `Cam 2`...) và bấm để phóng to / mở RTSP.
 - Lưu trạng thái tạm thời trên trình duyệt xem thử qua `localStorage`.
 
 ### B. Backend VPS (`deploy/quangia/server.py` + `tuya_bridge.py` + `nginx-quangia.conf`)
@@ -65,20 +72,25 @@
 - Đã bổ sung nút **⚙️ Cấu hình kết nối & API AI** ngay trong app Flutter (VPS URL, Xiaozhi URL, `X-Api-Key`, sao chép endpoint, Test API AI).
 - Hướng dẫn gắn icon app (logo **MN** người dùng gửi) bằng `flutter_launcher_icons` đã ghi trong `flutter_app/README.md`.
 
-### F. Tài liệu tổng hợp
+### F. Tài liệu tổng hợp & Tự động hóa GitHub Actions
 - Đã cập nhật `deploy/quangia/README.md` đầy đủ tới Mục 10 (VPS, Tuya, Nginx camera, nhiều camera theo khu vực, Xiaozhi, bảo mật, ESP32-S3, Flutter APK).
+- **Tự động cập nhật bằng GitHub Actions (`.github/workflows/`):**
+  - `build-apk.yml`: tự động build `app-release.apk` mỗi khi đẩy code trong `deploy/quangia/flutter_app/`, tự thêm quyền `INTERNET` + `usesCleartextTraffic`, tự đổi tên app (`android:label`) thành **`MÁY TÍNH MŨI NÉ SMART`**, tự chạy `flutter_launcher_icons` nếu có `app_icon.png`, và tự đăng GitHub Release khi gắn tag `v*`.
+  - `deploy-vps.yml`: tự đồng bộ `server.py`, `tuya_bridge.py`, `camera_agent.py` và `web/` lên `/opt/quangia/` rồi restart service **mà không ghi đè `config.json`, `CREDENTIALS.txt`, hay `data/`** (tự bỏ qua an toàn nếu chưa cài GitHub Secrets).
+  - Hướng dẫn chi tiết + cách kết hợp **Shorebird** OTA tại `deploy/quangia/GITHUB_AUTO_UPDATE.md`.
 
 ---
 
 ## 2. Trạng thái hiện tại & Việc cần làm tiếp (phía triển khai)
-- [x] Giao diện web xem thử gọn sạch + đổi tiêu đề mới + nút ⚙️ cấu hình AI.
+- [x] Giao diện web xem thử gọn sạch + đổi tiêu đề mới + nút ⚙️ cấu hình AI + hiệu ứng thẻ phát sáng + tối ưu điện thoại.
 - [x] Backend `server.py` hỗ trợ Tuya + Multi-camera + Xiaozhi API + ESP32-S3 Hardware API.
 - [x] Agent camera LAN hỗ trợ nhiều `CAMERA_ID`.
 - [x] Bộ khung firmware điều khiển ESP32-S3 + sơ đồ chân không xung đột.
-- [x] Bộ khung Flutter Android đồng bộ giao diện giống web + sửa/đổi tên thiết bị + cấu hình VPS/API AI.
+- [x] Bộ khung Flutter Android đồng bộ giao diện giống web + sửa/đổi tên thiết bị + hiệu ứng phát sáng + cấu hình VPS/API AI.
+- [x] GitHub Actions tự build APK (`build-apk.yml`) & tự deploy VPS (`deploy-vps.yml`).
 - [ ] **Chưa làm / Cần bạn thực hiện khi triển khai thực tế:**
-  1. Đồng bộ các file mới (`server.py`, `web/index.html`, `nginx-quangia.conf`) lên VPS `/opt/quangia/`, kiểm tra `sudo nginx -t && sudo systemctl reload nginx && sudo systemctl restart quangia`.
+  1. Đẩy dự án lên GitHub và (tùy chọn) thêm 3 Secrets `VPS_HOST`, `VPS_USER`, `VPS_SSH_KEY` để tự động cập nhật VPS (xem `GITHUB_AUTO_UPDATE.md`).
   2. Chạy `camera_agent.py` với file `.env` thật trên máy LAN ở nhà.
   3. (Nếu cần đồng bộ tiêu đề) Đổi chữ `Quản Gia Nhà` → `HỆ THỐNG NHÀ THÔNG MINH MÁY TÍNH MŨI NÉ` trong `deploy/quangia/web/index.html`.
-  4. Lưu ảnh logo **MN** vào `deploy/quangia/flutter_app/assets/icon/app_icon.png`, thêm `flutter_launcher_icons` theo `flutter_app/README.md`, rồi chạy `flutter pub get && dart run flutter_launcher_icons && flutter build apk --release` để xuất APK mới.
+  4. Lưu ảnh logo **MN** vào `deploy/quangia/flutter_app/assets/icon/app_icon.png`, thêm `flutter_launcher_icons:` vào `pubspec.yaml` để GitHub Actions tự gắn icon khi build APK.
   5. Nạp firmware `xiaozhi-esp32` (cho bo mic/loa) và `quangia_esp32_s3.ino` (cho bo relay/IR/RF) nếu làm phần cứng.
