@@ -220,6 +220,7 @@ class _HomeShellState extends State<HomeShell> {
   String _selectedRoom = 'Tất cả';
   List<_RoomMeta> _customRooms = List<_RoomMeta>.from(_defaultEditableRooms);
   List<HomeDevice> _devices = [];
+  List<HardwareNodeConfig> _hardwareNodes = [];
 
   final _fbTokenCtrl = TextEditingController();
   final _urlCtrl = TextEditingController();
@@ -284,15 +285,22 @@ class _HomeShellState extends State<HomeShell> {
     try {
       final (devs, tuya) = await _api.fetchState();
       List<_RoomMeta>? nextRooms;
+      List<HardwareNodeConfig>? nextHardware;
       if (_api.isFirebaseMode) {
         final remoteRooms = await _api.fetchRoomsFirebase();
         nextRooms = remoteRooms.map(_RoomMeta.fromRemote).toList();
+        try {
+          nextHardware = await _api.fetchHardwareNodesFirebase();
+        } catch (_) {}
       }
       if (!mounted) return;
       setState(() {
         _devices = devs;
         if (nextRooms != null) {
           _customRooms = nextRooms;
+        }
+        if (nextHardware != null) {
+          _hardwareNodes = nextHardware;
         }
         _tuyaConnected = tuya;
         _loggedIn = true;
@@ -420,6 +428,9 @@ class _HomeShellState extends State<HomeShell> {
         isFirebaseMode: _api.isFirebaseMode,
       ),
     );
+    if (_api.isFirebaseMode) {
+      await _refresh(silent: true);
+    }
   }
 
   Widget _buildIconPicker(String selected, ValueChanged<String> onSelect) {
@@ -1040,7 +1051,51 @@ class _HomeShellState extends State<HomeShell> {
     bool hideKey = true;
     String testStatus = '';
     bool testing = false;
-    String tab = initialTab;
+
+    final connectedNodes =
+        _hardwareNodes.where((n) => n.connected).toList();
+    HardwareNodeConfig? hwDraft =
+        connectedNodes.isNotEmpty ? connectedNodes.first.copy() : null;
+    bool savingHw = false;
+    String hwError = '';
+    String hwSuccess = '';
+
+    String tab =
+        (initialTab == 'hardware' && hwDraft == null) ? 'general' : initialTab;
+
+    String gpioLabel(int p) {
+      if (p == -1) return 'Tắt (Không dùng)';
+      if (p == 2) return 'GPIO 2 (Strapping)';
+      if (p == 20) return 'GPIO 20 (TTP223 #1)';
+      if (p == 21) return 'GPIO 21 (TTP223 #2)';
+      return 'GPIO $p';
+    }
+
+    String? findDupMsg(HardwareNodeConfig? d) {
+      if (d == null) return null;
+      final pairs = <(int, String)>[
+        (d.r1Pin, 'Kênh 1'),
+        (d.r2Pin, 'Kênh 2'),
+        (d.r3Pin, 'Kênh 3'),
+        (d.r4Pin, 'Kênh 4'),
+        (d.t1Pin, 'Nút 1'),
+        (d.t2Pin, 'Nút 2'),
+        (d.irRx, 'Thu IR'),
+        (d.irTx, 'Phát IR'),
+        (d.rfRx, 'Thu RF 433'),
+        (d.rfTx, 'Phát RF 433'),
+      ];
+      final used = <int, String>{};
+      for (final item in pairs) {
+        if (item.$1 < 0) continue;
+        final prev = used[item.$1];
+        if (prev != null) {
+          return 'Trùng chân GPIO ${item.$1} giữa "$prev" và "${item.$2}".';
+        }
+        used[item.$1] = item.$2;
+      }
+      return null;
+    }
 
     await showModalBottomSheet(
       context: context,
@@ -1220,6 +1275,7 @@ class _HomeShellState extends State<HomeShell> {
                         children: [
                           tabChip('general', 'Chung'),
                           tabChip('rooms', 'Khu vực'),
+                          if (hwDraft != null) tabChip('hardware', 'Chân ESP32'),
                           tabChip('ai', 'Firebase & AI'),
                         ],
                       ),
@@ -1227,12 +1283,23 @@ class _HomeShellState extends State<HomeShell> {
                     const SizedBox(height: 14),
 
                     if (tab == 'general') ...[
+                      if (hwDraft != null)
+                        actionTile(
+                          icon: Icons.memory,
+                          accent: const Color(0xFF34D399),
+                          title: 'Thiết lập danh sách chân ${hwDraft!.board}',
+                          subtitle:
+                              'Đã kết nối${hwDraft!.ip.isNotEmpty ? ' · IP ${hwDraft!.ip}' : ''}${hwDraft!.ssid.isNotEmpty ? ' · WiFi ${hwDraft!.ssid}' : ''}',
+                          badge: '11 GPIO',
+                          badgeColor: const Color(0xFF34D399),
+                          onTap: () => setLocal(() => tab = 'hardware'),
+                        ),
                       actionTile(
                         icon: Icons.bluetooth_searching,
                         accent: const Color(0xFF38BDF8),
                         title: 'Ghép đôi ESP32 tự động',
                         subtitle: 'Quét Bluetooth BLE hoặc WiFi MTMN-SMART-SETUP',
-                        badge: 'Tuya Mode',
+                        badge: hwDraft != null ? 'Đã nối' : 'Tuya Mode',
                         badgeColor: const Color(0xFF38BDF8),
                         onTap: () {
                           Navigator.pop(ctx);
@@ -1412,6 +1479,548 @@ class _HomeShellState extends State<HomeShell> {
                             ),
                           );
                         }),
+                    ],
+
+                    if (tab == 'hardware' && hwDraft != null) ...[
+                      if (connectedNodes.length > 1) ...[
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          children: connectedNodes.map((n) {
+                            final active = n.nodeId == hwDraft!.nodeId;
+                            return ChoiceChip(
+                              label: Text('${n.board} (${n.nodeId})', style: const TextStyle(fontSize: 11.5)),
+                              selected: active,
+                              onSelected: (_) {
+                                setLocal(() {
+                                  hwDraft = n.copy();
+                                  hwError = '';
+                                  hwSuccess = '';
+                                });
+                              },
+                            );
+                          }).toList(),
+                        ),
+                        const SizedBox(height: 10),
+                      ],
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF0B1815),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: const Color(0xFF1D6E52)),
+                        ),
+                        child: Row(
+                          children: [
+                            const Icon(Icons.memory, color: Color(0xFF34D399), size: 20),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    hwDraft!.board,
+                                    style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: Colors.white),
+                                  ),
+                                  Text(
+                                    'WiFi: ${hwDraft!.ssid.isNotEmpty ? hwDraft!.ssid : 'Đã nối'} · IP: ${hwDraft!.ip.isNotEmpty ? hwDraft!.ip : 'Đang cập nhật'}',
+                                    style: const TextStyle(fontSize: 11, color: Color(0xFFA7F3D0)),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFF0E2D24),
+                                borderRadius: BorderRadius.circular(8),
+                                border: Border.all(color: const Color(0xFF1D6E52)),
+                              ),
+                              child: const Text(
+                                'Đã kết nối',
+                                style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: Color(0xFF34D399)),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      Container(
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF090D12),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: const Color(0xFF1E2836)),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text(
+                              'Danh sách 11 chân GPIO có thể thiết lập trên ESP32-C3:',
+                              style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: Color(0xFFCBD5E1)),
+                            ),
+                            const SizedBox(height: 8),
+                            Wrap(
+                              spacing: 6,
+                              runSpacing: 6,
+                              children: HardwareNodeConfig.safeC3Gpios.map((pin) {
+                                final d = hwDraft!;
+                                final roles = <String>[
+                                  if (d.r1Pin == pin) 'Kênh 1',
+                                  if (d.r2Pin == pin) 'Kênh 2',
+                                  if (d.r3Pin == pin) 'Kênh 3',
+                                  if (d.r4Pin == pin) 'Kênh 4',
+                                  if (d.t1Pin == pin) 'Nút 1',
+                                  if (d.t2Pin == pin) 'Nút 2',
+                                  if (d.irRx == pin) 'IR Thu',
+                                  if (d.irTx == pin) 'IR Phát',
+                                  if (d.rfRx == pin) 'RF Thu',
+                                  if (d.rfTx == pin) 'RF Phát',
+                                ];
+                                final conflict = roles.length > 1;
+                                final free = roles.isEmpty;
+                                return Container(
+                                  width: 84,
+                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                                  decoration: BoxDecoration(
+                                    color: conflict
+                                        ? const Color(0xFF2A1216)
+                                        : free
+                                            ? const Color(0xFF0B1815)
+                                            : const Color(0xFF111824),
+                                    borderRadius: BorderRadius.circular(8),
+                                    border: Border.all(
+                                      color: conflict
+                                          ? const Color(0xFFF87171)
+                                          : free
+                                              ? const Color(0xFF1D6E52)
+                                              : const Color(0xFF232F3E),
+                                    ),
+                                  ),
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        'GPIO $pin',
+                                        style: TextStyle(
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w700,
+                                          fontFamily: 'monospace',
+                                          color: conflict
+                                              ? const Color(0xFFFECACA)
+                                              : free
+                                                  ? const Color(0xFF6EE7B7)
+                                                  : Colors.white,
+                                        ),
+                                      ),
+                                      Text(
+                                        free ? 'Còn trống' : roles.join(' + '),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(fontSize: 10, color: Color(0xFF9FB0C3)),
+                                      ),
+                                    ],
+                                  ),
+                                );
+                              }).toList(),
+                            ),
+                            const SizedBox(height: 6),
+                            const Text(
+                              'Chân cố định hệ thống: GPIO 8 (LED), GPIO 9 (BOOT), GPIO 11–17 (Flash), GPIO 18–19 (USB).',
+                              style: TextStyle(fontSize: 10.5, color: Color(0xFF8B9BB0)),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      const Text(
+                        '1. 4 Kênh Ngõ ra (Relay / Đèn / Quạt)',
+                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFFF59E0B)),
+                      ),
+                      const SizedBox(height: 6),
+                      ...[1, 2, 3, 4].map((ch) {
+                        final d = hwDraft!;
+                        final pinVal = ch == 1 ? d.r1Pin : ch == 2 ? d.r2Pin : ch == 3 ? d.r3Pin : d.r4Pin;
+                        final lowVal = ch == 1 ? d.r1Low : ch == 2 ? d.r2Low : ch == 3 ? d.r3Low : d.r4Low;
+                        final idVal = ch == 1 ? d.r1Id : ch == 2 ? d.r2Id : ch == 3 ? d.r3Id : d.r4Id;
+                        return Container(
+                          margin: const EdgeInsets.only(bottom: 8),
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF0B1017),
+                            borderRadius: BorderRadius.circular(11),
+                            border: Border.all(color: const Color(0xFF1E2836)),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text('Kênh $ch · ${pinVal == -1 ? 'Đã tắt' : 'GPIO $pinVal'}',
+                                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                              const SizedBox(height: 6),
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: DropdownButtonFormField<int>(
+                                      value: pinVal,
+                                      isExpanded: true,
+                                      decoration: const InputDecoration(
+                                        labelText: 'Chân GPIO',
+                                        isDense: true,
+                                        border: OutlineInputBorder(),
+                                      ),
+                                      items: [
+                                        DropdownMenuItem(value: -1, child: Text(gpioLabel(-1), style: const TextStyle(fontSize: 12))),
+                                        ...HardwareNodeConfig.safeC3Gpios.map((g) => DropdownMenuItem(
+                                              value: g,
+                                              child: Text(gpioLabel(g), style: const TextStyle(fontSize: 12)),
+                                            )),
+                                      ],
+                                      onChanged: (v) {
+                                        if (v == null) return;
+                                        setLocal(() {
+                                          if (ch == 1) d.r1Pin = v;
+                                          if (ch == 2) d.r2Pin = v;
+                                          if (ch == 3) d.r3Pin = v;
+                                          if (ch == 4) d.r4Pin = v;
+                                          hwError = '';
+                                          hwSuccess = '';
+                                        });
+                                      },
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: DropdownButtonFormField<bool>(
+                                      value: lowVal,
+                                      isExpanded: true,
+                                      decoration: const InputDecoration(
+                                        labelText: 'Kiểu kích',
+                                        isDense: true,
+                                        border: OutlineInputBorder(),
+                                      ),
+                                      items: const [
+                                        DropdownMenuItem(value: true, child: Text('Active LOW', style: TextStyle(fontSize: 12))),
+                                        DropdownMenuItem(value: false, child: Text('Active HIGH', style: TextStyle(fontSize: 12))),
+                                      ],
+                                      onChanged: (v) {
+                                        if (v == null) return;
+                                        setLocal(() {
+                                          if (ch == 1) d.r1Low = v;
+                                          if (ch == 2) d.r2Low = v;
+                                          if (ch == 3) d.r3Low = v;
+                                          if (ch == 4) d.r4Low = v;
+                                          hwSuccess = '';
+                                        });
+                                      },
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 8),
+                              TextFormField(
+                                key: ValueKey('${d.nodeId}_r${ch}_id'),
+                                initialValue: idVal,
+                                style: const TextStyle(fontSize: 12, fontFamily: 'monospace'),
+                                decoration: const InputDecoration(
+                                  labelText: 'ID thiết bị Firebase',
+                                  isDense: true,
+                                  border: OutlineInputBorder(),
+                                ),
+                                onChanged: (v) {
+                                  if (ch == 1) d.r1Id = v;
+                                  if (ch == 2) d.r2Id = v;
+                                  if (ch == 3) d.r3Id = v;
+                                  if (ch == 4) d.r4Id = v;
+                                  hwSuccess = '';
+                                },
+                              ),
+                            ],
+                          ),
+                        );
+                      }),
+                      const SizedBox(height: 6),
+                      const Text(
+                        '2. 2 Nút cảm ứng TTP223 / Cảm biến Radar',
+                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFFF59E0B)),
+                      ),
+                      const SizedBox(height: 6),
+                      ...[1, 2].map((tb) {
+                        final d = hwDraft!;
+                        final pinVal = tb == 1 ? d.t1Pin : d.t2Pin;
+                        final relVal = tb == 1 ? d.t1Rel : d.t2Rel;
+                        final hiVal = tb == 1 ? d.t1Hi : d.t2Hi;
+                        return Container(
+                          margin: const EdgeInsets.only(bottom: 8),
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF0B1017),
+                            borderRadius: BorderRadius.circular(11),
+                            border: Border.all(color: const Color(0xFF1E2836)),
+                          ),
+                          child: Column(
+                            children: [
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: DropdownButtonFormField<int>(
+                                      value: pinVal,
+                                      isExpanded: true,
+                                      decoration: InputDecoration(
+                                        labelText: 'Nút #$tb · GPIO',
+                                        isDense: true,
+                                        border: const OutlineInputBorder(),
+                                      ),
+                                      items: [
+                                        DropdownMenuItem(value: -1, child: Text(gpioLabel(-1), style: const TextStyle(fontSize: 12))),
+                                        ...HardwareNodeConfig.safeC3Gpios.map((g) => DropdownMenuItem(
+                                              value: g,
+                                              child: Text(gpioLabel(g), style: const TextStyle(fontSize: 12)),
+                                            )),
+                                      ],
+                                      onChanged: (v) {
+                                        if (v == null) return;
+                                        setLocal(() {
+                                          if (tb == 1) d.t1Pin = v;
+                                          if (tb == 2) d.t2Pin = v;
+                                          hwError = '';
+                                          hwSuccess = '';
+                                        });
+                                      },
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: DropdownButtonFormField<int>(
+                                      value: relVal,
+                                      isExpanded: true,
+                                      decoration: const InputDecoration(
+                                        labelText: 'Điều khiển kênh',
+                                        isDense: true,
+                                        border: OutlineInputBorder(),
+                                      ),
+                                      items: [
+                                        DropdownMenuItem(value: 0, child: Text('Kênh 1 (${d.r1Id})', style: const TextStyle(fontSize: 12))),
+                                        DropdownMenuItem(value: 1, child: Text('Kênh 2 (${d.r2Id})', style: const TextStyle(fontSize: 12))),
+                                        DropdownMenuItem(value: 2, child: Text('Kênh 3 (${d.r3Id})', style: const TextStyle(fontSize: 12))),
+                                        DropdownMenuItem(value: 3, child: Text('Kênh 4 (${d.r4Id})', style: const TextStyle(fontSize: 12))),
+                                      ],
+                                      onChanged: (v) {
+                                        if (v == null) return;
+                                        setLocal(() {
+                                          if (tb == 1) d.t1Rel = v;
+                                          if (tb == 2) d.t2Rel = v;
+                                          hwSuccess = '';
+                                        });
+                                      },
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 8),
+                              DropdownButtonFormField<bool>(
+                                value: hiVal,
+                                isExpanded: true,
+                                decoration: const InputDecoration(
+                                  labelText: 'Mức kích ngõ vào',
+                                  isDense: true,
+                                  border: OutlineInputBorder(),
+                                ),
+                                items: const [
+                                  DropdownMenuItem(value: true, child: Text('Active HIGH (TTP223 / RCWL-0516)', style: TextStyle(fontSize: 12))),
+                                  DropdownMenuItem(value: false, child: Text('Active LOW (Nút nhấn GND)', style: TextStyle(fontSize: 12))),
+                                ],
+                                onChanged: (v) {
+                                  if (v == null) return;
+                                  setLocal(() {
+                                    if (tb == 1) d.t1Hi = v;
+                                    if (tb == 2) d.t2Hi = v;
+                                    hwSuccess = '';
+                                  });
+                                },
+                              ),
+                            ],
+                          ),
+                        );
+                      }),
+                      const SizedBox(height: 6),
+                      const Text(
+                        '3. Hồng ngoại IR & RF 433MHz (H34A-433)',
+                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFFF59E0B)),
+                      ),
+                      const SizedBox(height: 6),
+                      Container(
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF0B1017),
+                          borderRadius: BorderRadius.circular(11),
+                          border: Border.all(color: const Color(0xFF1E2836)),
+                        ),
+                        child: Column(
+                          children: [
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: DropdownButtonFormField<int>(
+                                    value: hwDraft!.irRx,
+                                    isExpanded: true,
+                                    decoration: const InputDecoration(labelText: 'Thu IR', isDense: true, border: OutlineInputBorder()),
+                                    items: [
+                                      DropdownMenuItem(value: -1, child: Text(gpioLabel(-1), style: const TextStyle(fontSize: 12))),
+                                      ...HardwareNodeConfig.safeC3Gpios.map((g) => DropdownMenuItem(value: g, child: Text(gpioLabel(g), style: const TextStyle(fontSize: 12)))),
+                                    ],
+                                    onChanged: (v) => setLocal(() {
+                                      if (v != null) hwDraft!.irRx = v;
+                                      hwError = '';
+                                      hwSuccess = '';
+                                    }),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: DropdownButtonFormField<int>(
+                                    value: hwDraft!.irTx,
+                                    isExpanded: true,
+                                    decoration: const InputDecoration(labelText: 'Phát IR', isDense: true, border: OutlineInputBorder()),
+                                    items: [
+                                      DropdownMenuItem(value: -1, child: Text(gpioLabel(-1), style: const TextStyle(fontSize: 12))),
+                                      ...HardwareNodeConfig.safeC3Gpios.map((g) => DropdownMenuItem(value: g, child: Text(gpioLabel(g), style: const TextStyle(fontSize: 12)))),
+                                    ],
+                                    onChanged: (v) => setLocal(() {
+                                      if (v != null) hwDraft!.irTx = v;
+                                      hwError = '';
+                                      hwSuccess = '';
+                                    }),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 8),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: DropdownButtonFormField<int>(
+                                    value: hwDraft!.rfRx,
+                                    isExpanded: true,
+                                    decoration: const InputDecoration(labelText: 'Thu RF 433', isDense: true, border: OutlineInputBorder()),
+                                    items: [
+                                      DropdownMenuItem(value: -1, child: Text(gpioLabel(-1), style: const TextStyle(fontSize: 12))),
+                                      ...HardwareNodeConfig.safeC3Gpios.map((g) => DropdownMenuItem(value: g, child: Text(gpioLabel(g), style: const TextStyle(fontSize: 12)))),
+                                    ],
+                                    onChanged: (v) => setLocal(() {
+                                      if (v != null) hwDraft!.rfRx = v;
+                                      hwError = '';
+                                      hwSuccess = '';
+                                    }),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: DropdownButtonFormField<int>(
+                                    value: hwDraft!.rfTx,
+                                    isExpanded: true,
+                                    decoration: const InputDecoration(labelText: 'Phát RF (H34A)', isDense: true, border: OutlineInputBorder()),
+                                    items: [
+                                      DropdownMenuItem(value: -1, child: Text(gpioLabel(-1), style: const TextStyle(fontSize: 12))),
+                                      ...HardwareNodeConfig.safeC3Gpios.map((g) => DropdownMenuItem(value: g, child: Text(gpioLabel(g), style: const TextStyle(fontSize: 12)))),
+                                    ],
+                                    onChanged: (v) => setLocal(() {
+                                      if (v != null) hwDraft!.rfTx = v;
+                                      hwError = '';
+                                      hwSuccess = '';
+                                    }),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                      if (hwError.isNotEmpty) ...[
+                        const SizedBox(height: 8),
+                        Text(hwError, style: const TextStyle(fontSize: 12, color: Color(0xFFFCA5A5))),
+                      ],
+                      if (hwSuccess.isNotEmpty) ...[
+                        const SizedBox(height: 8),
+                        Text(hwSuccess, style: const TextStyle(fontSize: 12, color: Color(0xFF34D399))),
+                      ],
+                      const SizedBox(height: 12),
+                      Row(
+                        children: [
+                          OutlinedButton(
+                            onPressed: savingHw
+                                ? null
+                                : () => setLocal(() {
+                                      hwDraft!
+                                        ..r1Pin = 4
+                                        ..r2Pin = 5
+                                        ..r3Pin = 6
+                                        ..r4Pin = 7
+                                        ..r1Low = true
+                                        ..r2Low = true
+                                        ..r3Low = true
+                                        ..r4Low = true
+                                        ..t1Pin = 20
+                                        ..t2Pin = 21
+                                        ..t1Rel = 0
+                                        ..t2Rel = 1
+                                        ..t1Hi = true
+                                        ..t2Hi = true
+                                        ..irRx = 0
+                                        ..irTx = 1
+                                        ..rfRx = 3
+                                        ..rfTx = 10;
+                                      hwError = '';
+                                      hwSuccess = '';
+                                    }),
+                            child: const Text('Mặc định', style: TextStyle(fontSize: 12)),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: FilledButton(
+                              style: FilledButton.styleFrom(
+                                backgroundColor: const Color(0xFFF59E0B),
+                                foregroundColor: const Color(0xFF090D12),
+                              ),
+                              onPressed: savingHw
+                                  ? null
+                                  : () async {
+                                      final dup = findDupMsg(hwDraft);
+                                      if (dup != null) {
+                                        setLocal(() => hwError = dup);
+                                        return;
+                                      }
+                                      setLocal(() {
+                                        savingHw = true;
+                                        hwError = '';
+                                        hwSuccess = '';
+                                      });
+                                      try {
+                                        final rev = await _api.saveHardwareNodePinsFirebase(hwDraft!);
+                                        hwDraft!.applyRev = rev;
+                                        await _refresh(silent: true);
+                                        if (ctx.mounted) {
+                                          setLocal(() {
+                                            savingHw = false;
+                                            hwSuccess = 'Đã gửi sơ đồ chân mới! ESP32-C3 sẽ khởi động lại sau 5–20 giây.';
+                                          });
+                                        }
+                                      } catch (e) {
+                                        if (ctx.mounted) {
+                                          setLocal(() {
+                                            savingHw = false;
+                                            hwError = e.toString().replaceFirst('Exception: ', '');
+                                          });
+                                        }
+                                      }
+                                    },
+                              child: Text(
+                                savingHw ? 'Đang gửi...' : 'Lưu chân xuống ESP32-C3',
+                                style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
                     ],
 
                     if (tab == 'ai') ...[

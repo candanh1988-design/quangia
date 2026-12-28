@@ -6,6 +6,7 @@
   - `/users/{userId}/rooms/{roomId}`: Owned by `userId`. Requires parent `/users/{userId}` to exist with `uid == request.auth.uid`.
   - `/users/{userId}/devices/{deviceId}`: Owned by `userId`. Requires parent `/users/{userId}` to exist with `uid == request.auth.uid`.
   - `/users/{userId}/settings/{settingId}`: Owned by `userId`. Requires parent `/users/{userId}` to exist with `uid == request.auth.uid`.
+  - `/users/{userId}/hardware/{nodeId}`: Owned by `userId`. Requires parent `/users/{userId}` to exist with `uid == request.auth.uid`; validates safe ESP32-C3 GPIOs (`[-1, 0..7, 10, 20, 21]`), device keys (`1..40` chars), and integer `applyRev` bounds.
 - **PII Isolation:** `UserProfile` contains `email` and is readable/writable ONLY by `request.auth.uid == userId` with `email_verified == true`. No cross-user reads or blanket `isSignedIn()` reads exist anywhere.
 - **Immutability & Temporal Integrity:** `uid`, `ownerId`, and `createdAt` are immutable after creation. `createdAt` (on create) and `updatedAt` (on create & update) MUST equal `request.time`.
 

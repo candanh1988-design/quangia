@@ -85,6 +85,51 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidGpioPin(p) {
+      return p is int && p in [-1, 0, 1, 2, 3, 4, 5, 6, 7, 10, 20, 21];
+    }
+
+    function isValidDeviceKey(s) {
+      return s is string && s.size() >= 1 && s.size() <= 40 && s.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidHardwareNode(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'board', 'connected', 'ip', 'ssid',
+          'r1Pin', 'r2Pin', 'r3Pin', 'r4Pin',
+          'r1Id', 'r2Id', 'r3Id', 'r4Id',
+          'r1Low', 'r2Low', 'r3Low', 'r4Low',
+          't1Pin', 't2Pin', 't1Rel', 't2Rel', 't1Hi', 't2Hi',
+          'irRx', 'irTx', 'rfRx', 'rfTx', 'applyRev', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId', 'board', 'connected', 'ip', 'ssid',
+          'r1Pin', 'r2Pin', 'r3Pin', 'r4Pin',
+          'r1Id', 'r2Id', 'r3Id', 'r4Id',
+          'r1Low', 'r2Low', 'r3Low', 'r4Low',
+          't1Pin', 't2Pin', 't1Rel', 't2Rel', 't1Hi', 't2Hi',
+          'irRx', 'irTx', 'rfRx', 'rfTx', 'applyRev', 'updatedAt'
+        ]) &&
+        data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId) &&
+        data.board is string && data.board.size() >= 1 && data.board.size() <= 64 &&
+        data.connected is bool &&
+        data.ip is string && data.ip.size() <= 45 &&
+        data.ssid is string && data.ssid.size() <= 64 &&
+        isValidGpioPin(data.r1Pin) && isValidGpioPin(data.r2Pin) &&
+        isValidGpioPin(data.r3Pin) && isValidGpioPin(data.r4Pin) &&
+        isValidDeviceKey(data.r1Id) && isValidDeviceKey(data.r2Id) &&
+        isValidDeviceKey(data.r3Id) && isValidDeviceKey(data.r4Id) &&
+        data.r1Low is bool && data.r2Low is bool && data.r3Low is bool && data.r4Low is bool &&
+        isValidGpioPin(data.t1Pin) && isValidGpioPin(data.t2Pin) &&
+        data.t1Rel is int && data.t1Rel >= 0 && data.t1Rel <= 3 &&
+        data.t2Rel is int && data.t2Rel >= 0 && data.t2Rel <= 3 &&
+        data.t1Hi is bool && data.t2Hi is bool &&
+        isValidGpioPin(data.irRx) && isValidGpioPin(data.irTx) &&
+        isValidGpioPin(data.rfRx) && isValidGpioPin(data.rfTx) &&
+        data.applyRev is int && data.applyRev >= 0 && data.applyRev <= 10000000 &&
+        data.updatedAt is timestamp;
+    }
+
     match /users/{userId} {
       allow get: if isOwner(userId) && isValidId(userId);
       allow list: if false;
@@ -167,6 +212,33 @@ service cloud.firestore {
           hasValidParentUser(userId) &&
           incoming().diff(existing()).affectedKeys().hasOnly(['aiServerUrl', 'vpsUrl', 'nodeId', 'connectionMode', 'updatedAt']);
         allow delete: if isOwner(userId) && isValidId(userId) && isValidId(settingId) && hasValidParentUser(userId);
+      }
+
+      match /hardware/{nodeId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(nodeId) && hasValidParentUser(userId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(nodeId) &&
+          isValidHardwareNode(incoming(), userId) &&
+          incoming().updatedAt == request.time &&
+          hasValidParentUser(userId);
+        allow update: if isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(nodeId) &&
+          isValidHardwareNode(incoming(), userId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().updatedAt == request.time &&
+          hasValidParentUser(userId) &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'board', 'connected', 'ip', 'ssid',
+            'r1Pin', 'r2Pin', 'r3Pin', 'r4Pin',
+            'r1Id', 'r2Id', 'r3Id', 'r4Id',
+            'r1Low', 'r2Low', 'r3Low', 'r4Low',
+            't1Pin', 't2Pin', 't1Rel', 't2Rel', 't1Hi', 't2Hi',
+            'irRx', 'irTx', 'rfRx', 'rfTx', 'applyRev', 'updatedAt'
+          ]);
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(nodeId) && hasValidParentUser(userId);
       }
     }
   }

@@ -196,6 +196,99 @@
         }
       },
       "required": ["ownerId", "aiServerUrl", "vpsUrl", "nodeId", "connectionMode", "updatedAt"]
+    },
+    "HardwareNode": {
+      "title": "HardwareNode",
+      "description": "Connected ESP32-C3/ESP32-S3 hardware board GPIO pin configuration and live status.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner Firebase Auth UID."
+        },
+        "board": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "Hardware board model name."
+        },
+        "connected": {
+          "type": "boolean",
+          "description": "Whether the ESP32 has connected and synced with Firestore."
+        },
+        "ip": {
+          "type": "string",
+          "maxLength": 45,
+          "description": "LAN IP address reported by ESP32."
+        },
+        "ssid": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "Connected WiFi SSID reported by ESP32."
+        },
+        "r1Pin": { "type": "integer", "minimum": -1, "maximum": 21 },
+        "r2Pin": { "type": "integer", "minimum": -1, "maximum": 21 },
+        "r3Pin": { "type": "integer", "minimum": -1, "maximum": 21 },
+        "r4Pin": { "type": "integer", "minimum": -1, "maximum": 21 },
+        "r1Id": { "type": "string", "minLength": 1, "maxLength": 40, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "r2Id": { "type": "string", "minLength": 1, "maxLength": 40, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "r3Id": { "type": "string", "minLength": 1, "maxLength": 40, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "r4Id": { "type": "string", "minLength": 1, "maxLength": 40, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "r1Low": { "type": "boolean" },
+        "r2Low": { "type": "boolean" },
+        "r3Low": { "type": "boolean" },
+        "r4Low": { "type": "boolean" },
+        "t1Pin": { "type": "integer", "minimum": -1, "maximum": 21 },
+        "t2Pin": { "type": "integer", "minimum": -1, "maximum": 21 },
+        "t1Rel": { "type": "integer", "minimum": 0, "maximum": 3 },
+        "t2Rel": { "type": "integer", "minimum": 0, "maximum": 3 },
+        "t1Hi": { "type": "boolean" },
+        "t2Hi": { "type": "boolean" },
+        "irRx": { "type": "integer", "minimum": -1, "maximum": 21 },
+        "irTx": { "type": "integer", "minimum": -1, "maximum": 21 },
+        "rfRx": { "type": "integer", "minimum": -1, "maximum": 21 },
+        "rfTx": { "type": "integer", "minimum": -1, "maximum": 21 },
+        "applyRev": { "type": "integer", "minimum": 0, "maximum": 10000000 },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-updated timestamp."
+        }
+      },
+      "required": [
+        "ownerId",
+        "board",
+        "connected",
+        "ip",
+        "ssid",
+        "r1Pin",
+        "r2Pin",
+        "r3Pin",
+        "r4Pin",
+        "r1Id",
+        "r2Id",
+        "r3Id",
+        "r4Id",
+        "r1Low",
+        "r2Low",
+        "r3Low",
+        "r4Low",
+        "t1Pin",
+        "t2Pin",
+        "t1Rel",
+        "t2Rel",
+        "t1Hi",
+        "t2Hi",
+        "irRx",
+        "irTx",
+        "rfRx",
+        "rfTx",
+        "applyRev",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -214,6 +307,10 @@
     "/users/{userId}/settings/{settingId}": {
       "schema": { "$ref": "#/entities/SystemSettings" },
       "description": "User-owned system, AI, and ESP32 hardware settings."
+    },
+    "/users/{userId}/hardware/{nodeId}": {
+      "schema": { "$ref": "#/entities/HardwareNode" },
+      "description": "User-owned connected ESP32 hardware boards and configurable GPIO pin mappings."
     }
   }
 }

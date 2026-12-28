@@ -639,6 +639,21 @@ class _BlePairingSheetState extends State<BlePairingSheet> {
                       );
                     }).toList(),
                   ),
+                  if (wifiOk && fbOk) ...[
+                    const SizedBox(height: 10),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF0E2D24),
+                        borderRadius: BorderRadius.circular(9),
+                        border: Border.all(color: const Color(0xFF1D6E52)),
+                      ),
+                      child: const Text(
+                        'Kết nối thành công! Vào Cấu hình → Chân ESP32 ngay trong app để xem và đổi danh sách 11 chân GPIO.',
+                        style: TextStyle(fontSize: 11.5, color: Color(0xFFA7F3D0)),
+                      ),
+                    ),
+                  ],
                 ],
 
                 if (_statusMsg != null) ...[

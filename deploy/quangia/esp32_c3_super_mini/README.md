@@ -64,10 +64,31 @@ Sau khi nạp firmware xong một lần duy nhất, người dùng cuối kết 
 4. Khi đèn LED xanh (`GPIO 8`) sáng đứng liên tục nghĩa là đã nối WiFi + Firebase thành công (WiFi cài đặt sẽ tự tắt sau 45 giây).
 
 ### Lệnh nâng cao qua USB Serial (`115200 baud`) hoặc Bluetooth BLE:
-- `STATUS`: xem trạng thái WiFi, IP, Bluetooth, Firebase và 4 Relay.
+- `STATUS`: xem trạng thái WiFi, IP, Bluetooth, Firebase và các Relay đang bật.
 - `PAIR MTMN1.<uid>.<token>`: ghép đôi nhanh 1 lệnh.
 - `WIFI TenWiFi|MatKhau` / `FBUID <uid>` / `FBTOKEN <token>`: cài thủ công từng thông số.
 - `SETUPAP`: bật lại WiFi `MTMN-SMART-SETUP` để cấu hình lại từ trình duyệt.
 - `ON quat_phong_ngu` / `OFF quat_phong_ngu` / `TOGGLE den_phong_ngu`: bật/tắt trực tiếp kể cả khi mất Internet.
 - `POLL 10000`: đổi chu kỳ hỏi Firestore sang 10 giây (tiết kiệm lượt đọc gói miễn phí nếu chạy 24/7).
-- `RESET`: xóa toàn bộ WiFi/Token lưu trong bộ nhớ và khởi động lại.
+- `RESET`: xóa toàn bộ cấu hình (WiFi/Token/Chân) và khởi động lại.
+
+---
+
+## 4. Nạp 1 lần duy nhất — Đổi chân ngõ ra / vào bất kỳ lúc nào (không cần sửa code)
+
+Toàn bộ sơ đồ chân **4 kênh Relay**, **2 nút cảm ứng TTP223**, và **4 chân IR/RF** được lưu trong bộ nhớ Flash NVS (`mtmn_c3`) và tự động đồng bộ lên tài khoản Firebase ngay khi ESP32-C3 kết nối thành công:
+
+1. **Ngay trong Web / App Android (khuyên dùng):**
+   - Khi ESP32-C3 đã ghép đôi WiFi + Firebase thành công, mở **Cấu hình (⚙️)** trên Web hoặc App Android → sẽ tự động xuất hiện thẻ **`Thiết lập danh sách chân ESP32-C3 Super Mini`** và tab **`Chân ESP32`**.
+   - Tại đây hiển thị **danh sách 11 chân GPIO khả dụng** (`0, 1, 2, 3, 4, 5, 6, 7, 10, 20, 21`) kèm trạng thái đang dùng/còn trống, cho phép đổi chân, tắt module (`-1`), đổi Active LOW/HIGH, gán ID thiết bị và bấm **Lưu chân xuống ESP32-C3** từ xa (bo mạch tự lưu Flash NVS và khởi động lại sau 5–20 giây).
+2. **Qua trình duyệt mạng LAN / WiFi cài đặt:**
+   - Khi đang nối WiFi nhà: mở **`http://<IP_ESP32>/pins`** *(xem IP trong mục Ghép ESP32 hoặc Cấu hình → Chân ESP32)*.
+   - Hoặc giữ nút **`BOOT` 2.5 giây** → vào WiFi **`MTMN-SMART-SETUP`** → mở **`http://192.168.4.1/pins`**.
+   - Tại đây bạn có thể: đổi chân GPIO (`0, 1, 2, 3, 4, 5, 6, 7, 10, 20, 21`), **Tắt (`-1`)** module không dùng, chọn **Active LOW / Active HIGH**, đổi **ID thiết bị Firestore**, bấm **Thử đảo** từng relay trực tiếp, rồi bấm **Lưu cấu hình chân & Khởi động lại**.
+3. **Qua Bluetooth BLE hoặc USB Serial:**
+   - `PINS`: xem bảng cấu hình chân hiện tại dạng JSON.
+   - `PIN RELAY <1..4> <gpio|-1> [id_thiet_bi] [low|high]` *(ví dụ: `PIN RELAY 3 10 den_ngu low` hoặc `PIN RELAY 4 -1` để tắt kênh 4)*.
+   - `PIN TOUCH <1..2> <gpio|-1> [kenh_1..4] [high|low]` *(ví dụ: `PIN TOUCH 1 20 1 high`)*.
+   - `PIN IR <rx|-1> <tx|-1>` và `PIN RF <rx|-1> <tx|-1>` *(ví dụ: `PIN RF -1 10` nếu chỉ gắn mạch phát `H34A-433`)*.
+   - `PIN RESET`: đưa toàn bộ sơ đồ chân về mặc định (không làm mất WiFi & tài khoản Firebase).
+

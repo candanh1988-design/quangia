@@ -52,6 +52,101 @@ class RemoteRoom {
   });
 }
 
+class HardwareNodeConfig {
+  final String nodeId;
+  final String board;
+  final bool connected;
+  final String ip;
+  final String ssid;
+  int r1Pin;
+  int r2Pin;
+  int r3Pin;
+  int r4Pin;
+  String r1Id;
+  String r2Id;
+  String r3Id;
+  String r4Id;
+  bool r1Low;
+  bool r2Low;
+  bool r3Low;
+  bool r4Low;
+  int t1Pin;
+  int t2Pin;
+  int t1Rel;
+  int t2Rel;
+  bool t1Hi;
+  bool t2Hi;
+  int irRx;
+  int irTx;
+  int rfRx;
+  int rfTx;
+  int applyRev;
+
+  static const safeC3Gpios = <int>[0, 1, 2, 3, 4, 5, 6, 7, 10, 20, 21];
+
+  HardwareNodeConfig({
+    required this.nodeId,
+    required this.board,
+    required this.connected,
+    required this.ip,
+    required this.ssid,
+    required this.r1Pin,
+    required this.r2Pin,
+    required this.r3Pin,
+    required this.r4Pin,
+    required this.r1Id,
+    required this.r2Id,
+    required this.r3Id,
+    required this.r4Id,
+    required this.r1Low,
+    required this.r2Low,
+    required this.r3Low,
+    required this.r4Low,
+    required this.t1Pin,
+    required this.t2Pin,
+    required this.t1Rel,
+    required this.t2Rel,
+    required this.t1Hi,
+    required this.t2Hi,
+    required this.irRx,
+    required this.irTx,
+    required this.rfRx,
+    required this.rfTx,
+    required this.applyRev,
+  });
+
+  HardwareNodeConfig copy() => HardwareNodeConfig(
+        nodeId: nodeId,
+        board: board,
+        connected: connected,
+        ip: ip,
+        ssid: ssid,
+        r1Pin: r1Pin,
+        r2Pin: r2Pin,
+        r3Pin: r3Pin,
+        r4Pin: r4Pin,
+        r1Id: r1Id,
+        r2Id: r2Id,
+        r3Id: r3Id,
+        r4Id: r4Id,
+        r1Low: r1Low,
+        r2Low: r2Low,
+        r3Low: r3Low,
+        r4Low: r4Low,
+        t1Pin: t1Pin,
+        t2Pin: t2Pin,
+        t1Rel: t1Rel,
+        t2Rel: t2Rel,
+        t1Hi: t1Hi,
+        t2Hi: t2Hi,
+        irRx: irRx,
+        irTx: irTx,
+        rfRx: rfRx,
+        rfTx: rfTx,
+        applyRev: applyRev,
+      );
+}
+
 class ApiService {
   // Cấu hình Firebase công khai (phân quyền bảo vệ bởi Firestore Security Rules)
   static const firebaseProjectId = 'glowing-frame-ntpdm';
@@ -757,6 +852,153 @@ class ApiService {
         ],
       }
     ]);
+  }
+
+  int _safeC3Pin(int v, int fallback) {
+    if (v == -1 || HardwareNodeConfig.safeC3Gpios.contains(v)) return v;
+    return fallback;
+  }
+
+  String _sanitizeDeviceKey(String raw, String fallback) {
+    final cleaned = raw
+        .trim()
+        .replaceAll(RegExp(r'\s+'), '_')
+        .replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '');
+    if (cleaned.isEmpty) return fallback;
+    return cleaned.length > 40 ? cleaned.substring(0, 40) : cleaned;
+  }
+
+  Future<List<HardwareNodeConfig>> fetchHardwareNodesFirebase() async {
+    if (!isFirebaseMode || firebaseUid.isEmpty) return [];
+    final token = await _ensureFreshIdToken();
+    final uri =
+        Uri.parse('$firestoreRoot/users/$firebaseUid/hardware?pageSize=10');
+    final resp = await http
+        .get(uri, headers: {'Authorization': 'Bearer $token'})
+        .timeout(const Duration(seconds: 10));
+    if (resp.statusCode == 401 || resp.statusCode == 403) {
+      throw Exception('UNAUTHORIZED');
+    }
+    if (resp.statusCode != 200) return [];
+
+    final data =
+        jsonDecode(utf8.decode(resp.bodyBytes)) as Map<String, dynamic>;
+    final docs = (data['documents'] as List?) ?? [];
+    return docs.whereType<Map>().map((doc) {
+      final docMap = Map<String, dynamic>.from(doc);
+      final fields = docMap['fields'] is Map
+          ? Map<String, dynamic>.from(docMap['fields'] as Map)
+          : <String, dynamic>{};
+      final nodeId = _docIdFromName((docMap['name'] ?? '').toString());
+      return HardwareNodeConfig(
+        nodeId: nodeId,
+        board: _strField(fields, 'board', 'ESP32-C3 Super Mini'),
+        connected: _boolField(fields, 'connected', false),
+        ip: _strField(fields, 'ip', ''),
+        ssid: _strField(fields, 'ssid', ''),
+        r1Pin: _safeC3Pin(_intField(fields, 'r1Pin', 4), 4),
+        r2Pin: _safeC3Pin(_intField(fields, 'r2Pin', 5), 5),
+        r3Pin: _safeC3Pin(_intField(fields, 'r3Pin', 6), 6),
+        r4Pin: _safeC3Pin(_intField(fields, 'r4Pin', 7), 7),
+        r1Id: _sanitizeDeviceKey(
+            _strField(fields, 'r1Id', 'quat_phong_ngu'), 'quat_phong_ngu'),
+        r2Id: _sanitizeDeviceKey(
+            _strField(fields, 'r2Id', 'den_phong_ngu'), 'den_phong_ngu'),
+        r3Id: _sanitizeDeviceKey(_strField(fields, 'r3Id', 'den_ngu'), 'den_ngu'),
+        r4Id: _sanitizeDeviceKey(
+            _strField(fields, 'r4Id', 'den_san_vuon'), 'den_san_vuon'),
+        r1Low: _boolField(fields, 'r1Low', true),
+        r2Low: _boolField(fields, 'r2Low', true),
+        r3Low: _boolField(fields, 'r3Low', true),
+        r4Low: _boolField(fields, 'r4Low', true),
+        t1Pin: _safeC3Pin(_intField(fields, 't1Pin', 20), 20),
+        t2Pin: _safeC3Pin(_intField(fields, 't2Pin', 21), 21),
+        t1Rel: _intField(fields, 't1Rel', 0).clamp(0, 3),
+        t2Rel: _intField(fields, 't2Rel', 1).clamp(0, 3),
+        t1Hi: _boolField(fields, 't1Hi', true),
+        t2Hi: _boolField(fields, 't2Hi', true),
+        irRx: _safeC3Pin(_intField(fields, 'irRx', 0), 0),
+        irTx: _safeC3Pin(_intField(fields, 'irTx', 1), 1),
+        rfRx: _safeC3Pin(_intField(fields, 'rfRx', 3), 3),
+        rfTx: _safeC3Pin(_intField(fields, 'rfTx', 10), 10),
+        applyRev: _intField(fields, 'applyRev', 0).clamp(0, 10000000),
+      );
+    }).toList();
+  }
+
+  Future<int> saveHardwareNodePinsFirebase(HardwareNodeConfig node) async {
+    final nextRev = (node.applyRev + 1).clamp(1, 10000000);
+    await _commitWrites([
+      {
+        'update': {
+          'name':
+              '$firestoreDatabasePath/users/$firebaseUid/hardware/${node.nodeId}',
+          'fields': {
+            'r1Pin': {'integerValue': node.r1Pin.toString()},
+            'r2Pin': {'integerValue': node.r2Pin.toString()},
+            'r3Pin': {'integerValue': node.r3Pin.toString()},
+            'r4Pin': {'integerValue': node.r4Pin.toString()},
+            'r1Id': {
+              'stringValue': _sanitizeDeviceKey(node.r1Id, 'quat_phong_ngu')
+            },
+            'r2Id': {
+              'stringValue': _sanitizeDeviceKey(node.r2Id, 'den_phong_ngu')
+            },
+            'r3Id': {'stringValue': _sanitizeDeviceKey(node.r3Id, 'den_ngu')},
+            'r4Id': {
+              'stringValue': _sanitizeDeviceKey(node.r4Id, 'den_san_vuon')
+            },
+            'r1Low': {'booleanValue': node.r1Low},
+            'r2Low': {'booleanValue': node.r2Low},
+            'r3Low': {'booleanValue': node.r3Low},
+            'r4Low': {'booleanValue': node.r4Low},
+            't1Pin': {'integerValue': node.t1Pin.toString()},
+            't2Pin': {'integerValue': node.t2Pin.toString()},
+            't1Rel': {'integerValue': node.t1Rel.toString()},
+            't2Rel': {'integerValue': node.t2Rel.toString()},
+            't1Hi': {'booleanValue': node.t1Hi},
+            't2Hi': {'booleanValue': node.t2Hi},
+            'irRx': {'integerValue': node.irRx.toString()},
+            'irTx': {'integerValue': node.irTx.toString()},
+            'rfRx': {'integerValue': node.rfRx.toString()},
+            'rfTx': {'integerValue': node.rfTx.toString()},
+            'applyRev': {'integerValue': nextRev.toString()},
+          },
+        },
+        'updateMask': {
+          'fieldPaths': [
+            'r1Pin',
+            'r2Pin',
+            'r3Pin',
+            'r4Pin',
+            'r1Id',
+            'r2Id',
+            'r3Id',
+            'r4Id',
+            'r1Low',
+            'r2Low',
+            'r3Low',
+            'r4Low',
+            't1Pin',
+            't2Pin',
+            't1Rel',
+            't2Rel',
+            't1Hi',
+            't2Hi',
+            'irRx',
+            'irTx',
+            'rfRx',
+            'rfTx',
+            'applyRev',
+          ],
+        },
+        'updateTransforms': [
+          {'fieldPath': 'updatedAt', 'setToServerValue': 'REQUEST_TIME'},
+        ],
+        'currentDocument': {'exists': true},
+      }
+    ]);
+    return nextRev;
   }
 
   Future<void> setDevice(String id, bool on) async {

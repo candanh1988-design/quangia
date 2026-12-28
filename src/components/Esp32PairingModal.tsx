@@ -469,6 +469,19 @@ export default function Esp32PairingModal({
                       </div>
                     </div>
 
+                    {espStatus?.wifi && espStatus?.fb && (
+                      <p className="rounded-[9px] border border-[#1d6e52] bg-[#0e2d24]/70 px-2.5 py-2 text-[11px] font-medium text-[#a7f3d0]">
+                        Kết nối thành công! Vào <strong className="text-white">Cấu hình → Chân ESP32</strong> ngay trong ứng dụng để xem và đổi danh sách 11 chân GPIO.
+                      </p>
+                    )}
+
+                    {espStatus?.wifi && espStatus?.ip && (
+                      <p className="rounded-[9px] border border-[#1e2836] bg-[#090d12] px-2.5 py-2 text-[11px] text-[#9fb0c3]">
+                        Hoặc mở trực tiếp trong mạng LAN:{' '}
+                        <span className="font-mono text-[#fcd34d]">http://{espStatus.ip}/pins</span>.
+                      </p>
+                    )}
+
                     <div>
                       <p className="mb-1.5 text-[11px] font-semibold text-[#9fb0c3]">
                         Thử bật/tắt trực tiếp qua Bluetooth (không cần Internet):
