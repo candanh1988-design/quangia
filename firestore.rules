@@ -1,0 +1,173 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function hasValidParentUser(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId)) &&
+        get(/databases/$(database)/documents/users/$(userId)).data.uid == request.auth.uid;
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'displayName', 'photoURL', 'createdAt', 'updatedAt']) &&
+        data.uid is string && data.uid == userId && isValidId(data.uid) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 254 &&
+        (!('displayName' in data) || (data.displayName is string && data.displayName.size() <= 100)) &&
+        (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 500)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidRoom(data, userId) {
+      return data.keys().hasAll(['ownerId', 'name', 'short', 'iconKey', 'accent', 'imageKey', 'order', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'name', 'short', 'iconKey', 'accent', 'imageKey', 'order', 'createdAt', 'updatedAt']) &&
+        data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 40 &&
+        data.short is string && data.short.size() >= 1 && data.short.size() <= 12 &&
+        data.iconKey is string && data.iconKey in ['home', 'sofa', 'chef', 'bath', 'bed', 'garden', 'sun', 'work', 'car', 'tv', 'layers'] &&
+        data.accent is string && data.accent.size() == 7 && data.accent.matches('^#[0-9a-fA-F]{6}$') &&
+        data.imageKey is string && data.imageKey in ['all', 'living', 'kitchen', 'bathroom', 'bedroom', 'garden'] &&
+        data.order is number && data.order >= 0 && data.order <= 10000 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidDevice(data, userId) {
+      return data.keys().hasAll(['ownerId', 'name', 'room', 'kind', 'state', 'source', 'online', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'name', 'room', 'kind', 'state', 'source', 'online', 'createdAt', 'updatedAt']) &&
+        data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+        data.room is string && data.room.size() >= 1 && data.room.size() <= 60 &&
+        data.kind is string && data.kind in ['light', 'lamp_garden', 'fan', 'washer', 'tv', 'ac', 'heater', 'sprinkler', 'rice_cooker', 'switch'] &&
+        data.state is string && data.state in ['on', 'off'] &&
+        data.source is string && data.source in ['firebase', 'esp32', 'local', 'tuya'] &&
+        data.online is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSetting(data, userId) {
+      return data.keys().hasAll(['ownerId', 'aiServerUrl', 'vpsUrl', 'nodeId', 'connectionMode', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'aiServerUrl', 'vpsUrl', 'nodeId', 'connectionMode', 'updatedAt']) &&
+        data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId) &&
+        data.aiServerUrl is string && data.aiServerUrl.size() <= 300 &&
+        data.vpsUrl is string && data.vpsUrl.size() <= 300 &&
+        data.nodeId is string && data.nodeId.size() >= 1 && data.nodeId.size() <= 64 && data.nodeId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.connectionMode is string && data.connectionMode in ['firebase', 'vps'] &&
+        data.updatedAt is timestamp;
+    }
+
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+      allow create: if isOwner(userId) &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isOwner(userId) &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['email', 'displayName', 'photoURL', 'updatedAt']);
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      match /rooms/{roomId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(roomId) && hasValidParentUser(userId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(roomId) &&
+          isValidRoom(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          hasValidParentUser(userId);
+        allow update: if isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(roomId) &&
+          isValidRoom(incoming(), userId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          hasValidParentUser(userId) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'short', 'iconKey', 'accent', 'imageKey', 'order', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(roomId) && hasValidParentUser(userId);
+      }
+
+      match /devices/{deviceId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(deviceId) && hasValidParentUser(userId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(deviceId) &&
+          isValidDevice(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          hasValidParentUser(userId);
+        allow update: if isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(deviceId) &&
+          isValidDevice(incoming(), userId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          hasValidParentUser(userId) &&
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['state', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'room', 'kind', 'source', 'online', 'updatedAt'])
+          );
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(deviceId) && hasValidParentUser(userId);
+      }
+
+      match /settings/{settingId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(settingId) && hasValidParentUser(userId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(settingId) &&
+          isValidSetting(incoming(), userId) &&
+          incoming().updatedAt == request.time &&
+          hasValidParentUser(userId);
+        allow update: if isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(settingId) &&
+          isValidSetting(incoming(), userId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().updatedAt == request.time &&
+          hasValidParentUser(userId) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['aiServerUrl', 'vpsUrl', 'nodeId', 'connectionMode', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(settingId) && hasValidParentUser(userId);
+      }
+    }
+  }
+}

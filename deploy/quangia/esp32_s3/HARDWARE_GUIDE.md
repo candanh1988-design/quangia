@@ -1,12 +1,15 @@
-# Hướng dẫn phần cứng ESP32-S3 cho Quản Gia Nhà (Relay + IR + RF + Mic/Loa)
+# Hướng dẫn phần cứng ESP32-S3 cho Quản Gia Nhà (Relay + IR + RF + Mic/Loa + Firebase)
 
-Gợi ý dùng bo **ESP32-S3-DevKitC-1 N16R8** (16MB Flash, 8MB PSRAM) vì đủ bộ nhớ chạy cả trợ lý giọng nói **Xiaozhi** lẫn điều khiển **GPIO / IR / RF**.
+Gợi ý dùng bo **ESP32-S3-DevKitC-1 N16R8** (16MB Flash, 8MB PSRAM) vì đủ bộ nhớ chạy cả trợ lý giọng nói **Xiaozhi** lẫn điều khiển **GPIO / IR / RF** và kết nối **Cloud Firestore (TLS)**.
 
 ## 1. Sơ đồ chân an toàn (không xung đột PSRAM / USB / Boot)
 
 | Chức năng | Module khuyên dùng | Chân ESP32-S3 | Ghi chú kỹ thuật |
 | --- | --- | --- | --- |
-| Relay kênh 1–4 | Module relay opto 4 kênh (5V) | `GPIO 4, 5, 6, 7` | Đa số là Active LOW; nối nguồn 5V riêng cho cuộn hút |
+| Relay kênh 1 (`quat_phong_ngu`) | Module relay opto 4 kênh (5V) | `GPIO 4` | Đa số là Active LOW; nối nguồn 5V riêng cho cuộn hút |
+| Relay kênh 2 (`den_phong_ngu`) | Module relay opto 4 kênh (5V) | `GPIO 5` | Khớp sẵn với 2 thiết bị mẫu trên Web & Android |
+| Relay kênh 3 (`den_ngu`) | Module relay opto 4 kênh (5V) | `GPIO 6` | — |
+| Relay kênh 4 (`den_san_vuon`) | Module relay opto 4 kênh (5V) | `GPIO 7` | — |
 | Thu IR (học remote) | VS1838B | `GPIO 15` | Cấp `3.3V` |
 | Phát IR (điều khiển TV/điều hòa/quạt) | LED IR 940nm + S8050/2N2222 | `GPIO 16` | **Không** nối LED IR trực tiếp vào GPIO; qua transistor + trở 100Ω–220Ω |
 | Thu RF 433MHz | RXB6 / SRX882 | `GPIO 17` | Nếu cấp `5V`, **bắt buộc** qua cầu phân áp 10kΩ/20kΩ xuống `3.3V` |
@@ -25,35 +28,34 @@ Gợi ý dùng bo **ESP32-S3-DevKitC-1 N16R8** (16MB Flash, 8MB PSRAM) vì đủ
 - Dùng nguồn **`5V 2A–3A`** ổn định (loa MAX98357A + 4 relay + WiFi có thể giật dòng đột ngột, nguồn yếu sẽ làm ESP32-S3 tự khởi động lại).
 - **Cách ly tuyệt đối** phần nguồn điều khiển `3.3V/5V` với đường `220V AC` trên relay; đóng hộp cách điện và đấu qua aptomat/CB bảo vệ.
 
-## 3. Kết hợp mạch Mic + Loa làm trợ lý giọng nói Xiaozhi
-Bạn có 2 cách triển khai rất gọn:
-1. **Dùng 1 bo ESP32-S3 duy nhất (tích hợp trong firmware `xiaozhi-esp32`):** khai báo đúng cặp chân I2S (`INMP441` = `12/13/14`, `MAX98357A` = `9/10/11`), còn trên **`xiaozhi-esp32-server`** (VPS) tạo tool/plugin gọi nội bộ:
-   - `GET http://172.18.0.1:8100/api/assistant/status` (kèm header `X-Api-Key`)
-   - `POST http://172.18.0.1:8100/api/assistant/devices/set` (`{"id": "den_demo", "on": true}` hoặc `{"id": "den_demo", "toggle": true}`)
-   - `POST http://172.18.0.1:8100/api/hardware/command` (`{"protocol": "ir", "code": "0x20DF10EF", "bits": 32}`)
-2. **Tách 2 bo (dễ sửa, ổn định nhất):** 1 bo ESP32-S3 chỉ chạy loa/mic **Xiaozhi**, bo còn lại chạy `quangia_esp32_s3.ino` cho Relay/IR/RF. Khi bạn nói "bật đèn phòng ngủ", Xiaozhi gọi API VPS, bo Relay/IR/RF tự nhận lệnh sau ~1 giây.
+## 3. Kết nối trực tiếp Firebase Cloud Firestore (không cần VPS)
+Firmware `quangia_esp32_s3.ino` mặc định chạy ở chế độ **`firebase`** (Cloud Firestore):
+- **Endpoint đọc danh sách thiết bị:**
+  `GET https://firestore.googleapis.com/v1/projects/glowing-frame-ntpdm/databases/ai-studio-qungianh-f359b8fa-8fda-4f6e-bce5-04e21b7394d5/documents/users/<UID>/devices?pageSize=50`
+- **Endpoint cập nhật trạng thái công tắc (`commit` + `REQUEST_TIME`):**
+  `POST https://firestore.googleapis.com/v1/projects/glowing-frame-ntpdm/databases/ai-studio-qungianh-f359b8fa-8fda-4f6e-bce5-04e21b7394d5/documents:commit`
 
-## 4. API phần cứng đã mở sẵn trên `server.py`
-Tất cả yêu cầu từ ESP32-S3 bắt buộc có header **`X-Api-Key`** (lấy trong `/opt/quangia/CREDENTIALS.txt`):
+**Cách ghép đôi tự động (kiểu Tuya, không cần chép tay hay dùng nRF Connect):**
+1. **Cách 1 — Bluetooth 1 chạm:** Đăng nhập Web (Chrome Android/PC) hoặc mở App Android APK → bấm **Ghép ESP32** (biểu tượng Bluetooth) → nhập tên & mật khẩu WiFi nhà → bấm **Quét & Ghép đôi MTMN-SMART**. App tự động truyền `PAIR MTMN1.<uid>.<token>` + WiFi sang ESP32.
+2. **Cách 2 — WiFi phát từ ESP32 (`MTMN-SMART-SETUP`, dùng được trên iPhone Safari):** Khi chưa có cấu hình, ESP32 tự phát WiFi **`MTMN-SMART-SETUP`** (`192.168.4.1`). Trên Web/App bấm **Chép Mã ghép đôi nhanh**, vào WiFi `MTMN-SMART-SETUP`, chọn WiFi nhà trong danh sách quét sẵn và dán mã vào là xong.
 
-```bash
-# 1. ESP32-S3 hỏi trạng thái các thiết bị nội bộ (không phải Tuya) + rút hàng đợi lệnh IR/RF
-curl -s -H "X-Api-Key: $API_KEY" "http://172.18.0.1:8100/api/hardware/state?node=esp32_s3_phong_ngu"
+ESP32 tự động dùng `Refresh Token` để xin `ID Token` mới mỗi ~45 phút qua `securetoken.googleapis.com`, đồng bộ 2 chiều với Web & Android mà không cần VPS.
 
-# 2. Gửi lệnh phát hồng ngoại IR hoặc RF 433MHz
-curl -s -X POST http://172.18.0.1:8100/api/hardware/command \
-  -H "Content-Type: application/json" \
-  -H "X-Api-Key: $API_KEY" \
-  -d '{"protocol":"ir","code":"0x20DF10EF","bits":32,"label":"Nguồn Tivi"}'
+## 4. Kết nối song song WiFi & Bluetooth (BLE)
+Firmware `quangia_esp32_s3.ino` chạy **đồng thời cả WiFi và Bluetooth BLE** (tương thích cả **ESP32-S3**, **ESP32-C3**, lẫn **ESP32 thường**):
+- **Tên Bluetooth phát ra:** `MTMN-SMART`
+- **Tên WiFi cài đặt (khi chưa có mạng hoặc gọi `SETUPAP`):** `MTMN-SMART-SETUP` (`http://192.168.4.1`)
+- **Service UUID:** `4fafc201-1fb5-459e-8fcc-c5c9c331914b`
+- **Gửi lệnh (RX Write, hỗ trợ ghép gói MTU nhỏ kết thúc `\n`):** `beb5483e-36e1-4688-b7f5-ea07361b26a8`
+- **Nhận trạng thái (TX Read/Notify):** `1c95d5e3-d8f7-4e3a-a7c5-9b2a1c4f0101`
 
-# 3. Xem trạng thái online ESP32-S3 & mã IR/RF vừa học được gần nhất
-curl -s -H "X-Api-Key: $API_KEY" "http://172.18.0.1:8100/api/hardware/status"
+**Điều khiển & cài đặt nhanh qua Bluetooth (kể cả khi mất WiFi/Internet):**
+- Gửi chữ thường: `STATUS`, `PAIR MTMN1.<uid>.<token>`, `SETUPAP`, `ON quat_phong_ngu`, `OFF quat_phong_ngu`, `TOGGLE den_phong_ngu`, `WIFI TenWiFi|MatKhau`, `FBUID <uid>`, `FBTOKEN <token>`, `RESET`, `REBOOT`.
+- Hoặc gửi JSON:
+  - Bật/tắt relay: `{"cmd":"set","id":"quat_phong_ngu","on":true}`
+  - Đổi WiFi: `{"cmd":"wifi","ssid":"TenWiFi","pass":"MatKhau"}`
+  - Bật WiFi cài đặt: `{"cmd":"setupap"}`
+  - Cấu hình Firebase: `{"cmd":"config","mode":"firebase","fbuid":"<UID>","fbtok":"<TOKEN>"}`
+  - Chuyển sang VPS cũ: `{"cmd":"config","mode":"vps","vps":"http://IP_VPS/home","apikey":"..."}`
 
-# 4. ESP32-S3 báo cáo mã IR/RF vừa nhận hoặc nút nhấn vật lý đổi trạng thái
-curl -s -X POST http://172.18.0.1:8100/api/hardware/report \
-  -H "Content-Type: application/json" \
-  -H "X-Api-Key: $API_KEY" \
-  -d '{"node_id":"esp32_s3_phong_ngu","protocol":"rf","code":"5592332","bits":24}'
-```
-
-Lưu ý: Không lưu mật khẩu WiFi hoặc `API_KEY` thật lên GitHub/README công khai.
+Lưu ý: Không lưu mật khẩu WiFi, Firebase Refresh Token hoặc `API_KEY` thật lên GitHub/README công khai.

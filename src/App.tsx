@@ -2,41 +2,65 @@ import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import {
   Bath,
   BedDouble,
+  Bluetooth,
   Briefcase,
   Car,
   Check,
   ChefHat,
-  Clock,
   Cloud,
   Copy,
   Download,
-  Eye,
-  EyeOff,
   Home,
   Layers,
-  Lock,
   LogOut,
   Pencil,
   Plus,
-  Radio,
   RefreshCw,
   Settings,
   Sofa,
+  Sparkles,
   Sun,
   Trash2,
   TreePine,
   Tv,
-  Video,
   X,
 } from 'lucide-react';
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  limit,
+  onSnapshot,
+  query,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  where,
+  writeBatch,
+} from 'firebase/firestore';
+import {
+  auth,
+  db,
+  firebaseConfig,
+  googleProvider,
+  handleFirestoreError,
+  onAuthStateChanged,
+  OperationType,
+  signInWithPopup,
+  signOut,
+  type User,
+} from './firebase';
 import {
   ALL_ROOMS_IMAGE,
   DEVICE_KINDS,
   DeviceProductIcon,
   ROOM_PRESETS,
-  getKindMeta,
   type DeviceKind,
+  getKindMeta,
 } from './components/DeviceIcon';
+import Esp32PairingModal from './components/Esp32PairingModal';
 
 interface Device {
   id: string;
@@ -44,15 +68,7 @@ interface Device {
   room: string;
   kind: DeviceKind;
   state: 'on' | 'off';
-  source: 'local' | 'tuya';
-  online: boolean;
-}
-
-interface CameraItem {
-  id: string;
-  name: string;
-  room: string;
-  brand: string;
+  source: 'firebase' | 'esp32' | 'local' | 'tuya';
   online: boolean;
 }
 
@@ -61,25 +77,55 @@ interface BeforeInstallPromptEvent extends Event {
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
 }
 
-const STORAGE_KEYS = {
-  devices: 'qg_clean_devices_v1',
-  cameras: 'qg_clean_cameras_v1',
-  rooms: 'qg_clean_rooms_v1',
-  tuya: 'qg_clean_tuya_v1',
-  aiConfig: 'qg_clean_ai_config_v1',
-} as const;
-
-type RoomIconKey = 'home' | 'sofa' | 'chef' | 'bath' | 'bed' | 'garden' | 'sun' | 'work' | 'car' | 'tv' | 'layers';
+type RoomIconKey =
+  | 'home'
+  | 'sofa'
+  | 'chef'
+  | 'bath'
+  | 'bed'
+  | 'garden'
+  | 'sun'
+  | 'work'
+  | 'car'
+  | 'tv'
+  | 'layers';
 type RoomImageKey = 'all' | 'living' | 'kitchen' | 'bathroom' | 'bedroom' | 'garden';
 type SettingsTab = 'general' | 'rooms' | 'ai';
 
 interface RoomConfig {
-  id: string;
+  docId: string;
+  id: string; // display name matching device.room
   short: string;
   iconKey: RoomIconKey;
   accent: string;
   imageKey: RoomImageKey;
+  order: number;
 }
+
+const VALID_ICON_KEYS = new Set<RoomIconKey>([
+  'home',
+  'sofa',
+  'chef',
+  'bath',
+  'bed',
+  'garden',
+  'sun',
+  'work',
+  'car',
+  'tv',
+  'layers',
+]);
+
+const VALID_IMAGE_KEYS = new Set<RoomImageKey>([
+  'all',
+  'living',
+  'kitchen',
+  'bathroom',
+  'bedroom',
+  'garden',
+]);
+
+const VALID_DEVICE_KINDS = new Set<DeviceKind>(DEVICE_KINDS.map((k) => k.id));
 
 const ROOM_IMAGE_MAP: Record<RoomImageKey, string> = {
   all: ALL_ROOMS_IMAGE,
@@ -114,30 +160,22 @@ const ROOM_ICON_OPTIONS: Array<{ key: RoomIconKey; label: string }> = [
 
 const ROOM_ACCENT_OPTIONS = ['#f59e0b', '#fb923c', '#38bdf8', '#a78bfa', '#34d399', '#fb7185'] as const;
 
-const INITIAL_ROOMS: RoomConfig[] = [
-  { id: 'Phòng khách', short: 'Khách', iconKey: 'sofa', accent: '#f59e0b', imageKey: 'living' },
-  { id: 'Nhà bếp', short: 'Bếp', iconKey: 'chef', accent: '#fb923c', imageKey: 'kitchen' },
-  { id: 'Phòng tắm', short: 'Tắm', iconKey: 'bath', accent: '#38bdf8', imageKey: 'bathroom' },
-  { id: 'Phòng ngủ', short: 'Ngủ', iconKey: 'bed', accent: '#a78bfa', imageKey: 'bedroom' },
-  { id: 'Sân vườn', short: 'Vườn', iconKey: 'garden', accent: '#34d399', imageKey: 'garden' },
+const SAMPLE_ROOMS: Array<Omit<RoomConfig, 'order'> & { order: number }> = [
+  { docId: 'room_khach', id: 'Phòng khách', short: 'Khách', iconKey: 'sofa', accent: '#f59e0b', imageKey: 'living', order: 0 },
+  { docId: 'room_bep', id: 'Nhà bếp', short: 'Bếp', iconKey: 'chef', accent: '#fb923c', imageKey: 'kitchen', order: 1 },
+  { docId: 'room_tam', id: 'Phòng tắm', short: 'Tắm', iconKey: 'bath', accent: '#38bdf8', imageKey: 'bathroom', order: 2 },
+  { docId: 'room_ngu', id: 'Phòng ngủ', short: 'Ngủ', iconKey: 'bed', accent: '#a78bfa', imageKey: 'bedroom', order: 3 },
+  { docId: 'room_vuon', id: 'Sân vườn', short: 'Vườn', iconKey: 'garden', accent: '#34d399', imageKey: 'garden', order: 4 },
 ];
 
-interface AiConfig {
-  vpsUrl: string;
-  aiServerUrl: string;
-  apiKey: string;
-}
-
-const CAMERA_BRANDS = ['Yoosee', 'Tapo', 'Imou', 'Ezviz', 'Hikvision', 'Dahua', 'Khác'] as const;
-
-const INITIAL_DEVICES: Device[] = [
+const SAMPLE_DEVICES: Device[] = [
   {
     id: 'quat_phong_ngu',
     name: 'QUẠT',
     room: 'Phòng ngủ',
     kind: 'fan',
     state: 'on',
-    source: 'tuya',
+    source: 'firebase',
     online: true,
   },
   {
@@ -146,46 +184,31 @@ const INITIAL_DEVICES: Device[] = [
     room: 'Phòng ngủ',
     kind: 'light',
     state: 'on',
-    source: 'tuya',
+    source: 'firebase',
     online: true,
   },
 ];
 
-const INITIAL_CAMERAS: CameraItem[] = [
-  {
-    id: 'cam_cong',
-    name: 'Camera Yoosee cổng',
-    room: 'Sân vườn',
-    brand: 'Yoosee',
-    online: true,
-  },
-];
+interface AiConfig {
+  vpsUrl: string;
+  aiServerUrl: string;
+  nodeId: string;
+  connectionMode: 'firebase' | 'vps';
+}
 
 function formatClock(date: Date): string {
   const pad = (n: number) => String(n).padStart(2, '0');
   return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
 }
 
-function slugifyCameraId(raw: string): string {
-  const cleaned = raw
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .replace(/đ/g, 'd')
-    .replace(/[^a-z0-9_-]+/g, '_')
-    .replace(/^_+|_+$/g, '')
-    .slice(0, 42);
-  return cleaned.length >= 2 ? cleaned : `cam_${Date.now().toString(36).slice(-5)}`;
+function makeDocId(prefix: string): string {
+  const rand = Math.random().toString(36).slice(2, 6);
+  return `${prefix}_${Date.now().toString(36)}_${rand}`.replace(/[^a-zA-Z0-9_-]/g, '_');
 }
 
-function loadStored<T>(key: string, fallback: T): T {
-  try {
-    const raw = window.localStorage.getItem(key);
-    if (!raw) return fallback;
-    return JSON.parse(raw) as T;
-  } catch {
-    return fallback;
-  }
+function sanitizeNodeId(raw: string): string {
+  const cleaned = raw.trim().replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64);
+  return cleaned.length >= 1 ? cleaned : 'esp32_s3_phong_ngu';
 }
 
 function SmartHomeMark() {
@@ -230,26 +253,21 @@ function RoomIconGlyph({
 }
 
 export default function App() {
-  const [devices, setDevices] = useState<Device[]>(() =>
-    loadStored<Device[]>(STORAGE_KEYS.devices, INITIAL_DEVICES)
-  );
-  const [cameras, setCameras] = useState<CameraItem[]>(() =>
-    loadStored<CameraItem[]>(STORAGE_KEYS.cameras, INITIAL_CAMERAS)
-  );
-  const [roomConfigs, setRoomConfigs] = useState<RoomConfig[]>(() => {
-    const stored = loadStored<RoomConfig[]>(STORAGE_KEYS.rooms, INITIAL_ROOMS);
-    return Array.isArray(stored) && stored.length > 0 ? stored : INITIAL_ROOMS;
-  });
-  const [tuyaConnected, setTuyaConnected] = useState<boolean>(() =>
-    loadStored<boolean>(STORAGE_KEYS.tuya, true)
-  );
+  // Firebase Auth readiness & current user
+  const [authReady, setAuthReady] = useState(false);
+  const [user, setUser] = useState<User | null>(null);
+  const [profileReady, setProfileReady] = useState(false);
+  const [authLoading, setAuthLoading] = useState(false);
+  const [authError, setAuthError] = useState('');
+  const [fatalError, setFatalError] = useState<Error | null>(null);
+
+  // Real-time Firestore collections
+  const [devices, setDevices] = useState<Device[]>([]);
+  const [roomConfigs, setRoomConfigs] = useState<RoomConfig[]>([]);
   const [selectedRoom, setSelectedRoom] = useState<string>('Tất cả');
   const [lastUpdated, setLastUpdated] = useState<string>(() => formatClock(new Date()));
   const [refreshing, setRefreshing] = useState(false);
-
-  // Auth view (only shown if user clicks Đăng xuất)
-  const [loggedOut, setLoggedOut] = useState(false);
-  const [loginPassword, setLoginPassword] = useState('');
+  const [seedingSample, setSeedingSample] = useState(false);
 
   // PWA install prompt
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
@@ -261,6 +279,7 @@ export default function App() {
   const [addRoom, setAddRoom] = useState('Phòng ngủ');
   const [addKind, setAddKind] = useState<DeviceKind>('light');
   const [addError, setAddError] = useState('');
+  const [savingDevice, setSavingDevice] = useState(false);
 
   // Edit device modal
   const [editingDevice, setEditingDevice] = useState<Device | null>(null);
@@ -269,90 +288,217 @@ export default function App() {
   const [editKind, setEditKind] = useState<DeviceKind>('light');
   const [editError, setEditError] = useState('');
 
-  // Tuya modal
-  const [showTuyaModal, setShowTuyaModal] = useState(false);
-  const [tuyaUserCode, setTuyaUserCode] = useState('');
-
-  // Camera modal
-  const [showCameraModal, setShowCameraModal] = useState(false);
-  const [activeCameraId, setActiveCameraId] = useState<string>(INITIAL_CAMERAS[0].id);
-  const [cameraClock, setCameraClock] = useState('');
-  const [showCameraForm, setShowCameraForm] = useState(false);
-  const [editingCamera, setEditingCamera] = useState<CameraItem | null>(null);
-  const [camName, setCamName] = useState('');
-  const [camRoom, setCamRoom] = useState('Phòng khách');
-  const [camBrand, setCamBrand] = useState<string>('Yoosee');
-  const [camIdInput, setCamIdInput] = useState('');
-  const [camError, setCamError] = useState('');
-
-  // Unified Settings modal (Chung, Khu vực, AI & API)
+  // Unified Settings modal (Chung, Khu vực, Firebase & AI) & ESP32 Pairing Wizard
   const [showAiModal, setShowAiModal] = useState(false);
+  const [showPairModal, setShowPairModal] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('general');
 
-  // Room management form state (inside Cấu hình -> Khu vực)
+  // Room management form state
   const [showRoomForm, setShowRoomForm] = useState(false);
-  const [editingRoomId, setEditingRoomId] = useState<string | null>(null);
+  const [editingRoomDocId, setEditingRoomDocId] = useState<string | null>(null);
+  const [editingRoomOldName, setEditingRoomOldName] = useState<string | null>(null);
   const [roomNameDraft, setRoomNameDraft] = useState('');
   const [roomShortDraft, setRoomShortDraft] = useState('');
   const [roomIconDraft, setRoomIconDraft] = useState<RoomIconKey>('sofa');
   const [roomAccentDraft, setRoomAccentDraft] = useState<string>('#f59e0b');
   const [roomImageDraft, setRoomImageDraft] = useState<RoomImageKey>('living');
   const [roomFormError, setRoomFormError] = useState('');
-  const [confirmDeleteRoomId, setConfirmDeleteRoomId] = useState<string | null>(null);
+  const [confirmDeleteRoomDocId, setConfirmDeleteRoomDocId] = useState<string | null>(null);
+  const [savingRoom, setSavingRoom] = useState(false);
 
-  const [aiConfig, setAiConfig] = useState<AiConfig>(() =>
-    loadStored<AiConfig>(STORAGE_KEYS.aiConfig, {
-      vpsUrl: 'http://IP_VPS/home',
-      aiServerUrl: 'http://IP_VPS/xiaozhi',
-      apiKey: '',
-    })
-  );
-  const [aiVpsDraft, setAiVpsDraft] = useState(aiConfig.vpsUrl);
-  const [aiServerDraft, setAiServerDraft] = useState(aiConfig.aiServerUrl);
-  const [aiKeyDraft, setAiKeyDraft] = useState(aiConfig.apiKey);
-  const [showAiKey, setShowAiKey] = useState(false);
+  // System settings persisted in Firestore users/{uid}/settings/system
+  const [aiConfig, setAiConfig] = useState<AiConfig>({
+    vpsUrl: '',
+    aiServerUrl: '',
+    nodeId: 'esp32_s3_phong_ngu',
+    connectionMode: 'firebase',
+  });
+  const [aiVpsDraft, setAiVpsDraft] = useState('');
+  const [aiServerDraft, setAiServerDraft] = useState('');
+  const [aiNodeIdDraft, setAiNodeIdDraft] = useState('esp32_s3_phong_ngu');
+  const [aiModeDraft, setAiModeDraft] = useState<'firebase' | 'vps'>('firebase');
   const [copiedEndpoint, setCopiedEndpoint] = useState('');
   const [aiSavedNotice, setAiSavedNotice] = useState(false);
 
-  useEffect(() => {
-    try {
-      window.localStorage.setItem(STORAGE_KEYS.aiConfig, JSON.stringify(aiConfig));
-    } catch {
-      // ignore storage quota errors
-    }
-  }, [aiConfig]);
+  if (fatalError) {
+    throw fatalError;
+  }
 
+  // Subscribe to Firebase Auth state
   useEffect(() => {
-    try {
-      window.localStorage.setItem(STORAGE_KEYS.devices, JSON.stringify(devices));
-    } catch {
-      // ignore storage quota errors
-    }
-  }, [devices]);
+    const unsub = onAuthStateChanged(auth, (nextUser) => {
+      setUser(nextUser);
+      setAuthReady(true);
+      if (!nextUser) {
+        setProfileReady(false);
+        setDevices([]);
+        setRoomConfigs([]);
+      }
+    });
+    return unsub;
+  }, []);
 
+  // Ensure /users/{uid} exists before attaching subcollection listeners (Master Gate invariant)
   useEffect(() => {
-    try {
-      window.localStorage.setItem(STORAGE_KEYS.cameras, JSON.stringify(cameras));
-    } catch {
-      // ignore storage quota errors
-    }
-  }, [cameras]);
+    if (!authReady || !user) return;
+    let cancelled = false;
+    const ensureProfile = async () => {
+      const userPath = `users/${user.uid}`;
+      const userRef = doc(db, 'users', user.uid);
+      try {
+        const snap = await getDoc(userRef);
+        const safeEmail = (user.email || `${user.uid}@user.local`).slice(0, 254);
+        const safeName = (user.displayName || '').slice(0, 100);
+        const safePhoto = (user.photoURL || '').slice(0, 500);
+        if (!snap.exists()) {
+          await setDoc(userRef, {
+            uid: user.uid,
+            email: safeEmail,
+            displayName: safeName,
+            photoURL: safePhoto,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          const data = snap.data();
+          if (data.displayName !== safeName || data.photoURL !== safePhoto || data.email !== safeEmail) {
+            await updateDoc(userRef, {
+              email: safeEmail,
+              displayName: safeName,
+              photoURL: safePhoto,
+              updatedAt: serverTimestamp(),
+            });
+          }
+        }
+        if (!cancelled) {
+          setProfileReady(true);
+        }
+      } catch (err) {
+        try {
+          handleFirestoreError(err, OperationType.WRITE, userPath);
+        } catch (wrapped) {
+          if (!cancelled && wrapped instanceof Error) {
+            setFatalError(wrapped);
+          }
+        }
+      }
+    };
+    void ensureProfile();
+    return () => {
+      cancelled = true;
+    };
+  }, [authReady, user]);
 
+  // Real-time Firestore listeners (rooms, devices, settings) gated on auth & profileReady
   useEffect(() => {
-    try {
-      window.localStorage.setItem(STORAGE_KEYS.tuya, JSON.stringify(tuyaConnected));
-    } catch {
-      // ignore storage quota errors
-    }
-  }, [tuyaConnected]);
+    if (!authReady || !user || !profileReady) return;
+    const uid = user.uid;
 
-  useEffect(() => {
-    try {
-      window.localStorage.setItem(STORAGE_KEYS.rooms, JSON.stringify(roomConfigs));
-    } catch {
-      // ignore storage quota errors
-    }
-  }, [roomConfigs]);
+    const roomsPath = `users/${uid}/rooms`;
+    const roomsQ = query(collection(db, 'users', uid, 'rooms'), where('ownerId', '==', uid), limit(30));
+    const unsubRooms = onSnapshot(
+      roomsQ,
+      (snapshot) => {
+        const list: RoomConfig[] = snapshot.docs
+          .map((d) => {
+            const raw = d.data();
+            const iconRaw = String(raw.iconKey || 'sofa') as RoomIconKey;
+            const imgRaw = String(raw.imageKey || 'all') as RoomImageKey;
+            const accentRaw = typeof raw.accent === 'string' && /^#[0-9a-fA-F]{6}$/.test(raw.accent)
+              ? raw.accent
+              : '#f59e0b';
+            return {
+              docId: d.id,
+              id: String(raw.name || d.id).slice(0, 40),
+              short: String(raw.short || raw.name || d.id).slice(0, 12),
+              iconKey: VALID_ICON_KEYS.has(iconRaw) ? iconRaw : 'sofa',
+              accent: accentRaw,
+              imageKey: VALID_IMAGE_KEYS.has(imgRaw) ? imgRaw : 'all',
+              order: typeof raw.order === 'number' ? raw.order : 0,
+            };
+          })
+          .sort((a, b) => a.order - b.order);
+        setRoomConfigs(list);
+        setLastUpdated(formatClock(new Date()));
+      },
+      (err) => {
+        try {
+          handleFirestoreError(err, OperationType.LIST, roomsPath);
+        } catch (wrapped) {
+          if (wrapped instanceof Error) setFatalError(wrapped);
+        }
+      }
+    );
+
+    const devicesPath = `users/${uid}/devices`;
+    const devicesQ = query(collection(db, 'users', uid, 'devices'), where('ownerId', '==', uid), limit(100));
+    const unsubDevices = onSnapshot(
+      devicesQ,
+      (snapshot) => {
+        const list: Device[] = snapshot.docs
+          .map((d): Device => {
+            const raw = d.data();
+            const kindRaw = String(raw.kind || 'switch') as DeviceKind;
+            const sourceRaw = String(raw.source || 'firebase');
+            const validSource: Device['source'] =
+              sourceRaw === 'esp32' || sourceRaw === 'local' || sourceRaw === 'tuya'
+                ? sourceRaw
+                : 'firebase';
+            return {
+              id: d.id,
+              name: String(raw.name || 'Thiết bị').slice(0, 80),
+              room: String(raw.room || 'Phòng khách').slice(0, 60),
+              kind: VALID_DEVICE_KINDS.has(kindRaw) ? kindRaw : 'switch',
+              state: raw.state === 'on' ? 'on' : 'off',
+              source: validSource,
+              online: raw.online !== false,
+            };
+          })
+          .sort((a, b) => a.name.localeCompare(b.name, 'vi'));
+        setDevices(list);
+        setLastUpdated(formatClock(new Date()));
+      },
+      (err) => {
+        try {
+          handleFirestoreError(err, OperationType.LIST, devicesPath);
+        } catch (wrapped) {
+          if (wrapped instanceof Error) setFatalError(wrapped);
+        }
+      }
+    );
+
+    const settingsPath = `users/${uid}/settings`;
+    const settingsQ = query(collection(db, 'users', uid, 'settings'), where('ownerId', '==', uid), limit(5));
+    const unsubSettings = onSnapshot(
+      settingsQ,
+      (snapshot) => {
+        const sysDoc = snapshot.docs.find((d) => d.id === 'system') ?? snapshot.docs[0];
+        if (sysDoc) {
+          const raw = sysDoc.data();
+          const nextCfg: AiConfig = {
+            aiServerUrl: String(raw.aiServerUrl || '').slice(0, 300),
+            vpsUrl: String(raw.vpsUrl || '').slice(0, 300),
+            nodeId: sanitizeNodeId(String(raw.nodeId || 'esp32_s3_phong_ngu')),
+            connectionMode: raw.connectionMode === 'vps' ? 'vps' : 'firebase',
+          };
+          setAiConfig(nextCfg);
+        }
+      },
+      (err) => {
+        try {
+          handleFirestoreError(err, OperationType.LIST, settingsPath);
+        } catch (wrapped) {
+          if (wrapped instanceof Error) setFatalError(wrapped);
+        }
+      }
+    );
+
+    return () => {
+      unsubRooms();
+      unsubDevices();
+      unsubSettings();
+    };
+  }, [authReady, user, profileReady]);
 
   useEffect(() => {
     const handler = (e: Event) => {
@@ -375,7 +521,7 @@ export default function App() {
       })),
     ];
     const known = new Set(base.map((r) => r.id));
-    [...devices, ...cameras].forEach((item) => {
+    devices.forEach((item) => {
       if (item.room && !known.has(item.room)) {
         known.add(item.room);
         base.push({
@@ -388,7 +534,7 @@ export default function App() {
       }
     });
     return base;
-  }, [roomConfigs, devices, cameras]);
+  }, [roomConfigs, devices]);
 
   const uniqueRoomImages = useMemo(
     () => Array.from(new Set(rooms.map((r) => r.image))),
@@ -410,30 +556,96 @@ export default function App() {
     [visibleDevices]
   );
 
-  const roomCameras = useMemo(
-    () => (selectedRoom === 'Tất cả' ? cameras : cameras.filter((c) => c.room === selectedRoom)),
-    [cameras, selectedRoom]
-  );
+  const handleGoogleLogin = async () => {
+    setAuthLoading(true);
+    setAuthError('');
+    try {
+      await signInWithPopup(auth, googleProvider);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.includes('popup-closed-by-user')) {
+        setAuthError('Bạn đã đóng cửa sổ đăng nhập Google.');
+      } else if (msg.includes('popup-blocked')) {
+        setAuthError('Trình duyệt đang chặn cửa sổ đăng nhập. Hãy mở bằng Chrome/Safari hoặc cho phép popup.');
+      } else if (msg.includes('unauthorized-domain')) {
+        setAuthError('Tên miền này chưa được cấp phép trong Firebase Authentication (Authorized domains).');
+      } else {
+        setAuthError('Không thể đăng nhập Google. Vui lòng thử lại.');
+      }
+    } finally {
+      setAuthLoading(false);
+    }
+  };
 
-  useEffect(() => {
-    if (!showCameraModal && roomCameras.length === 0) return;
-    const tick = () => setCameraClock(formatClock(new Date()));
-    tick();
-    const id = window.setInterval(tick, 1000);
-    return () => window.clearInterval(id);
-  }, [showCameraModal, roomCameras.length]);
+  const handleSignOut = async () => {
+    try {
+      await signOut(auth);
+    } catch {
+      // ignore signOut errors
+    }
+  };
 
-  const activeCamera = useMemo(
-    () => cameras.find((c) => c.id === activeCameraId) ?? cameras[0] ?? null,
-    [cameras, activeCameraId]
-  );
-
-  const handleRefresh = () => {
-    setRefreshing(true);
-    window.setTimeout(() => {
+  const seedSampleHome = async () => {
+    if (!user || seedingSample) return;
+    setSeedingSample(true);
+    const uid = user.uid;
+    try {
+      const batch = writeBatch(db);
+      for (const r of SAMPLE_ROOMS) {
+        batch.set(doc(db, 'users', uid, 'rooms', r.docId), {
+          ownerId: uid,
+          name: r.id,
+          short: r.short,
+          iconKey: r.iconKey,
+          accent: r.accent,
+          imageKey: r.imageKey,
+          order: r.order,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      for (const d of SAMPLE_DEVICES) {
+        batch.set(doc(db, 'users', uid, 'devices', d.id), {
+          ownerId: uid,
+          name: d.name,
+          room: d.room,
+          kind: d.kind,
+          state: d.state,
+          source: 'firebase',
+          online: true,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      await batch.commit();
       setLastUpdated(formatClock(new Date()));
+    } catch (err) {
+      try {
+        handleFirestoreError(err, OperationType.WRITE, `users/${uid}/rooms`);
+      } catch (wrapped) {
+        if (wrapped instanceof Error) setFatalError(wrapped);
+      }
+    } finally {
+      setSeedingSample(false);
+    }
+  };
+
+  const handleRefresh = async () => {
+    if (!user) return;
+    setRefreshing(true);
+    const uid = user.uid;
+    try {
+      await getDocs(query(collection(db, 'users', uid, 'devices'), where('ownerId', '==', uid), limit(100)));
+      setLastUpdated(formatClock(new Date()));
+    } catch (err) {
+      try {
+        handleFirestoreError(err, OperationType.LIST, `users/${uid}/devices`);
+      } catch (wrapped) {
+        if (wrapped instanceof Error) setFatalError(wrapped);
+      }
+    } finally {
       setRefreshing(false);
-    }, 320);
+    }
   };
 
   const handleInstallClick = async () => {
@@ -450,40 +662,68 @@ export default function App() {
     setShowInstallModal(true);
   };
 
-  const toggleDevice = (id: string) => {
-    setDevices((prev) =>
-      prev.map((d) => (d.id === id ? { ...d, state: d.state === 'on' ? 'off' : 'on' } : d))
-    );
-    setLastUpdated(formatClock(new Date()));
+  const toggleDevice = async (device: Device) => {
+    if (!user) return;
+    const nextState = device.state === 'on' ? 'off' : 'on';
+    const path = `users/${user.uid}/devices/${device.id}`;
+    try {
+      await updateDoc(doc(db, 'users', user.uid, 'devices', device.id), {
+        state: nextState,
+        updatedAt: serverTimestamp(),
+      });
+      setLastUpdated(formatClock(new Date()));
+    } catch (err) {
+      try {
+        handleFirestoreError(err, OperationType.UPDATE, path);
+      } catch (wrapped) {
+        if (wrapped instanceof Error) setFatalError(wrapped);
+      }
+    }
   };
 
   const openAddModal = () => {
     setAddName('');
-    setAddRoom(selectedRoom === 'Tất cả' ? 'Phòng ngủ' : selectedRoom);
+    setAddRoom(selectedRoom === 'Tất cả' ? (roomConfigs[0]?.id ?? 'Phòng ngủ') : selectedRoom);
     setAddKind('light');
     setAddError('');
     setShowAddModal(true);
   };
 
-  const submitAddDevice = (e: FormEvent) => {
+  const submitAddDevice = async (e: FormEvent) => {
     e.preventDefault();
-    const cleanName = addName.trim();
+    if (!user || savingDevice) return;
+    const cleanName = addName.trim().slice(0, 80);
+    const cleanRoom = (addRoom.trim() || roomConfigs[0]?.id || 'Phòng khách').slice(0, 60);
     if (!cleanName) {
       setAddError('Vui lòng nhập tên thiết bị.');
       return;
     }
-    const nextDevice: Device = {
-      id: `dev_${Date.now().toString(36)}`,
-      name: cleanName,
-      room: addRoom.trim() || 'Phòng khách',
-      kind: addKind,
-      state: 'off',
-      source: tuyaConnected ? 'tuya' : 'local',
-      online: true,
-    };
-    setDevices((prev) => [...prev, nextDevice]);
-    setLastUpdated(formatClock(new Date()));
-    setShowAddModal(false);
+    setSavingDevice(true);
+    const newId = makeDocId('dev');
+    const path = `users/${user.uid}/devices/${newId}`;
+    try {
+      await setDoc(doc(db, 'users', user.uid, 'devices', newId), {
+        ownerId: user.uid,
+        name: cleanName,
+        room: cleanRoom,
+        kind: addKind,
+        state: 'off',
+        source: 'firebase',
+        online: true,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      setLastUpdated(formatClock(new Date()));
+      setShowAddModal(false);
+    } catch (err) {
+      try {
+        handleFirestoreError(err, OperationType.CREATE, path);
+      } catch (wrapped) {
+        if (wrapped instanceof Error) setFatalError(wrapped);
+      }
+    } finally {
+      setSavingDevice(false);
+    }
   };
 
   const openEditModal = (device: Device) => {
@@ -494,73 +734,101 @@ export default function App() {
     setEditError('');
   };
 
-  const submitEditDevice = (e: FormEvent) => {
+  const submitEditDevice = async (e: FormEvent) => {
     e.preventDefault();
-    if (!editingDevice) return;
-    const cleanName = editName.trim();
+    if (!user || !editingDevice || savingDevice) return;
+    const cleanName = editName.trim().slice(0, 80);
+    const cleanRoom = (editRoom.trim() || editingDevice.room).slice(0, 60);
     if (!cleanName) {
       setEditError('Vui lòng nhập tên thiết bị.');
       return;
     }
-    setDevices((prev) =>
-      prev.map((d) =>
-        d.id === editingDevice.id
-          ? { ...d, name: cleanName, room: editRoom.trim() || d.room, kind: editKind }
-          : d
-      )
-    );
-    setLastUpdated(formatClock(new Date()));
-    setEditingDevice(null);
+    setSavingDevice(true);
+    const path = `users/${user.uid}/devices/${editingDevice.id}`;
+    try {
+      await updateDoc(doc(db, 'users', user.uid, 'devices', editingDevice.id), {
+        name: cleanName,
+        room: cleanRoom,
+        kind: editKind,
+        updatedAt: serverTimestamp(),
+      });
+      setLastUpdated(formatClock(new Date()));
+      setEditingDevice(null);
+    } catch (err) {
+      try {
+        handleFirestoreError(err, OperationType.UPDATE, path);
+      } catch (wrapped) {
+        if (wrapped instanceof Error) setFatalError(wrapped);
+      }
+    } finally {
+      setSavingDevice(false);
+    }
   };
 
-  const deleteEditingDevice = () => {
-    if (!editingDevice) return;
-    setDevices((prev) => prev.filter((d) => d.id !== editingDevice.id));
-    setLastUpdated(formatClock(new Date()));
-    setEditingDevice(null);
+  const deleteEditingDevice = async () => {
+    if (!user || !editingDevice || savingDevice) return;
+    setSavingDevice(true);
+    const path = `users/${user.uid}/devices/${editingDevice.id}`;
+    try {
+      await deleteDoc(doc(db, 'users', user.uid, 'devices', editingDevice.id));
+      setLastUpdated(formatClock(new Date()));
+      setEditingDevice(null);
+    } catch (err) {
+      try {
+        handleFirestoreError(err, OperationType.DELETE, path);
+      } catch (wrapped) {
+        if (wrapped instanceof Error) setFatalError(wrapped);
+      }
+    } finally {
+      setSavingDevice(false);
+    }
   };
 
   const openSettingsModal = (tab: SettingsTab = 'general') => {
     setAiVpsDraft(aiConfig.vpsUrl);
     setAiServerDraft(aiConfig.aiServerUrl);
-    setAiKeyDraft(aiConfig.apiKey);
+    setAiNodeIdDraft(aiConfig.nodeId);
+    setAiModeDraft(aiConfig.connectionMode);
     setAiSavedNotice(false);
     setCopiedEndpoint('');
     setShowRoomForm(false);
-    setConfirmDeleteRoomId(null);
+    setConfirmDeleteRoomDocId(null);
     setRoomFormError('');
     setSettingsTab(tab);
     setShowAiModal(true);
   };
 
   const openAddRoomForm = () => {
-    setEditingRoomId(null);
+    setEditingRoomDocId(null);
+    setEditingRoomOldName(null);
     setRoomNameDraft('');
     setRoomShortDraft('');
     setRoomIconDraft('sofa');
     setRoomAccentDraft('#38bdf8');
     setRoomImageDraft('living');
     setRoomFormError('');
-    setConfirmDeleteRoomId(null);
+    setConfirmDeleteRoomDocId(null);
     setShowRoomForm(true);
   };
 
   const openEditRoomForm = (room: RoomConfig) => {
-    setEditingRoomId(room.id);
+    setEditingRoomDocId(room.docId);
+    setEditingRoomOldName(room.id);
     setRoomNameDraft(room.id);
     setRoomShortDraft(room.short);
     setRoomIconDraft(room.iconKey);
     setRoomAccentDraft(room.accent);
     setRoomImageDraft(room.imageKey);
     setRoomFormError('');
-    setConfirmDeleteRoomId(null);
+    setConfirmDeleteRoomDocId(null);
     setShowRoomForm(true);
   };
 
-  const submitRoomForm = (e: FormEvent) => {
+  const submitRoomForm = async (e: FormEvent) => {
     e.preventDefault();
-    const cleanName = roomNameDraft.trim();
-    const cleanShort = roomShortDraft.trim() || cleanName.split(' ').slice(-1)[0] || cleanName;
+    if (!user || savingRoom) return;
+    const cleanName = roomNameDraft.trim().slice(0, 40);
+    const cleanShort = (roomShortDraft.trim() || cleanName.split(' ').slice(-1)[0] || cleanName).slice(0, 12);
     if (!cleanName) {
       setRoomFormError('Vui lòng nhập tên khu vực.');
       return;
@@ -570,60 +838,144 @@ export default function App() {
       return;
     }
     const duplicate = roomConfigs.some(
-      (r) => r.id.toLowerCase() === cleanName.toLowerCase() && r.id !== editingRoomId
+      (r) => r.id.toLowerCase() === cleanName.toLowerCase() && r.docId !== editingRoomDocId
     );
     if (duplicate) {
       setRoomFormError('Khu vực này đã tồn tại.');
       return;
     }
-    const nextRoom: RoomConfig = {
-      id: cleanName,
-      short: cleanShort.slice(0, 12),
-      iconKey: roomIconDraft,
-      accent: roomAccentDraft,
-      imageKey: roomImageDraft,
-    };
-    if (editingRoomId) {
-      setRoomConfigs((prev) => prev.map((r) => (r.id === editingRoomId ? nextRoom : r)));
-      if (editingRoomId !== cleanName) {
-        setDevices((prev) =>
-          prev.map((d) => (d.room === editingRoomId ? { ...d, room: cleanName } : d))
-        );
-        setCameras((prev) =>
-          prev.map((c) => (c.room === editingRoomId ? { ...c, room: cleanName } : c))
-        );
-        if (selectedRoom === editingRoomId) {
+
+    setSavingRoom(true);
+    const uid = user.uid;
+    try {
+      if (editingRoomDocId) {
+        const batch = writeBatch(db);
+        batch.update(doc(db, 'users', uid, 'rooms', editingRoomDocId), {
+          name: cleanName,
+          short: cleanShort,
+          iconKey: roomIconDraft,
+          accent: roomAccentDraft,
+          imageKey: roomImageDraft,
+          updatedAt: serverTimestamp(),
+        });
+        if (editingRoomOldName && editingRoomOldName !== cleanName) {
+          devices
+            .filter((d) => d.room === editingRoomOldName)
+            .forEach((d) => {
+              batch.update(doc(db, 'users', uid, 'devices', d.id), {
+                room: cleanName,
+                updatedAt: serverTimestamp(),
+              });
+            });
+        }
+        await batch.commit();
+        if (editingRoomOldName && selectedRoom === editingRoomOldName) {
           setSelectedRoom(cleanName);
         }
+      } else {
+        const newRoomDocId = makeDocId('room');
+        const nextOrder = roomConfigs.length > 0 ? Math.max(...roomConfigs.map((r) => r.order)) + 1 : 0;
+        await setDoc(doc(db, 'users', uid, 'rooms', newRoomDocId), {
+          ownerId: uid,
+          name: cleanName,
+          short: cleanShort,
+          iconKey: roomIconDraft,
+          accent: roomAccentDraft,
+          imageKey: roomImageDraft,
+          order: Math.min(nextOrder, 10000),
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
       }
-    } else {
-      setRoomConfigs((prev) => [...prev, nextRoom]);
+      setLastUpdated(formatClock(new Date()));
+      setShowRoomForm(false);
+      setEditingRoomDocId(null);
+      setEditingRoomOldName(null);
+    } catch (err) {
+      try {
+        handleFirestoreError(err, OperationType.WRITE, `users/${uid}/rooms`);
+      } catch (wrapped) {
+        if (wrapped instanceof Error) setFatalError(wrapped);
+      }
+    } finally {
+      setSavingRoom(false);
     }
-    setLastUpdated(formatClock(new Date()));
-    setShowRoomForm(false);
-    setEditingRoomId(null);
   };
 
-  const deleteRoomConfig = (roomId: string) => {
-    const remaining = roomConfigs.filter((r) => r.id !== roomId);
+  const deleteRoomConfig = async (room: RoomConfig) => {
+    if (!user || savingRoom) return;
+    setSavingRoom(true);
+    const uid = user.uid;
+    const remaining = roomConfigs.filter((r) => r.docId !== room.docId);
     const fallbackRoom = remaining[0]?.id ?? 'Khác';
-    setRoomConfigs(remaining);
-    setDevices((prev) => prev.map((d) => (d.room === roomId ? { ...d, room: fallbackRoom } : d)));
-    setCameras((prev) => prev.map((c) => (c.room === roomId ? { ...c, room: fallbackRoom } : c)));
-    if (selectedRoom === roomId) {
-      setSelectedRoom('Tất cả');
+    try {
+      const batch = writeBatch(db);
+      batch.delete(doc(db, 'users', uid, 'rooms', room.docId));
+      devices
+        .filter((d) => d.room === room.id)
+        .forEach((d) => {
+          batch.update(doc(db, 'users', uid, 'devices', d.id), {
+            room: fallbackRoom,
+            updatedAt: serverTimestamp(),
+          });
+        });
+      await batch.commit();
+      if (selectedRoom === room.id) {
+        setSelectedRoom('Tất cả');
+      }
+      setConfirmDeleteRoomDocId(null);
+      setLastUpdated(formatClock(new Date()));
+    } catch (err) {
+      try {
+        handleFirestoreError(err, OperationType.DELETE, `users/${uid}/rooms/${room.docId}`);
+      } catch (wrapped) {
+        if (wrapped instanceof Error) setFatalError(wrapped);
+      }
+    } finally {
+      setSavingRoom(false);
     }
-    setConfirmDeleteRoomId(null);
-    setLastUpdated(formatClock(new Date()));
   };
 
-  const handleLogin = (e: FormEvent) => {
+  const saveSystemSettings = async (e: FormEvent) => {
     e.preventDefault();
-    setLoginPassword('');
-    setLoggedOut(false);
+    if (!user) return;
+    const uid = user.uid;
+    const nextCfg: AiConfig = {
+      vpsUrl: aiVpsDraft.trim().replace(/\/+$/, '').slice(0, 300),
+      aiServerUrl: aiServerDraft.trim().replace(/\/+$/, '').slice(0, 300),
+      nodeId: sanitizeNodeId(aiNodeIdDraft),
+      connectionMode: aiModeDraft,
+    };
+    const path = `users/${uid}/settings/system`;
+    try {
+      await setDoc(doc(db, 'users', uid, 'settings', 'system'), {
+        ownerId: uid,
+        aiServerUrl: nextCfg.aiServerUrl,
+        vpsUrl: nextCfg.vpsUrl,
+        nodeId: nextCfg.nodeId,
+        connectionMode: nextCfg.connectionMode,
+        updatedAt: serverTimestamp(),
+      });
+      setAiConfig(nextCfg);
+      setAiSavedNotice(true);
+    } catch (err) {
+      try {
+        handleFirestoreError(err, OperationType.WRITE, path);
+      } catch (wrapped) {
+        if (wrapped instanceof Error) setFatalError(wrapped);
+      }
+    }
   };
 
-  if (loggedOut) {
+  if (!authReady) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-[#070a0f] text-[#eef2f6]">
+        <div className="h-8 w-8 animate-spin rounded-full border-2 border-[#f59e0b] border-t-transparent" />
+      </div>
+    );
+  }
+
+  if (!user) {
     return (
       <div className="relative flex min-h-screen items-center justify-center overflow-hidden bg-[#070a0f] px-4 text-[#eef2f6]">
         <img
@@ -632,47 +984,46 @@ export default function App() {
           className="pointer-events-none fixed inset-0 h-full w-full scale-105 object-cover opacity-20 blur-2xl"
         />
         <div className="pointer-events-none fixed inset-0 bg-[#070a0f]/80" />
-        <form
-          onSubmit={handleLogin}
-          className="relative z-10 w-full max-w-[360px] rounded-[20px] border border-[#1e2836] bg-[#10161e]/95 p-6 shadow-2xl backdrop-blur-md"
-        >
+        <div className="relative z-10 w-full max-w-[380px] rounded-[20px] border border-[#1e2836] bg-[#10161e]/95 p-6 shadow-2xl backdrop-blur-md">
           <div className="mb-5 flex items-center gap-3">
             <span className="flex h-10 w-10 items-center justify-center rounded-[12px] border border-[#f59e0b]/40 bg-[#f59e0b]/12 text-[#f59e0b]">
               <SmartHomeMark />
             </span>
             <div>
               <h1 className="text-base font-bold tracking-tight text-white">MÁY TÍNH MŨI NÉ SMART</h1>
-              <p className="text-xs text-[#8b9bb0]">Đăng nhập để điều khiển thiết bị</p>
+              <p className="text-xs text-[#8b9bb0]">Điều khiển & đồng bộ trực tiếp qua Firebase</p>
             </div>
           </div>
-          <label htmlFor="qg-login-pw" className="mb-1.5 block text-xs font-semibold text-[#8b9bb0]">
-            Mật khẩu
-          </label>
-          <div className="relative mb-4">
-            <Lock className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[#5d6c80]" />
-            <input
-              id="qg-login-pw"
-              type="password"
-              value={loginPassword}
-              onChange={(e) => setLoginPassword(e.target.value)}
-              placeholder="Nhập mật khẩu"
-              className="min-h-[44px] w-full rounded-[11px] border border-[#1e2836] bg-[#090d12] pr-3 pl-9 text-sm text-[#eef2f6] focus:border-[#f59e0b] focus:outline-none"
-            />
-          </div>
+
+          <p className="mb-4 text-xs leading-relaxed text-[#9fb0c3]">
+            Đăng nhập bằng tài khoản Google để đồng bộ công tắc, khu vực và thiết bị theo thời gian thực không cần thuê VPS.
+          </p>
+
+          {authError && (
+            <p className="mb-3 rounded-[9px] border border-[#f87171]/35 bg-[#2a1216]/70 px-3 py-2 text-xs text-[#fecaca]">
+              {authError}
+            </p>
+          )}
+
           <button
-            type="submit"
-            className="min-h-[44px] w-full rounded-[11px] bg-[#f59e0b] text-sm font-bold text-[#090d12] transition-colors hover:bg-[#fbbf24]"
+            type="button"
+            disabled={authLoading}
+            onClick={handleGoogleLogin}
+            className="flex min-h-[44px] w-full items-center justify-center gap-2.5 rounded-[11px] bg-[#f59e0b] text-sm font-bold text-[#090d12] transition-colors hover:bg-[#fbbf24] disabled:opacity-60"
           >
-            Đăng nhập
+            <Cloud className="h-4 w-4" />
+            <span>{authLoading ? 'Đang đăng nhập...' : 'Đăng nhập bằng Google'}</span>
           </button>
-        </form>
+        </div>
       </div>
     );
   }
 
+  const firestoreRestDevicesUrl = `https://firestore.googleapis.com/v1/projects/${firebaseConfig.projectId}/databases/${firebaseConfig.firestoreDatabaseId}/documents/users/${user.uid}/devices`;
+
   return (
     <div className="relative min-h-screen overflow-x-clip bg-[#070a0f] text-[#eef2f6]">
-      {/* Subtle full-viewport twilight room ambience matching screenshot */}
+      {/* Subtle full-viewport twilight room ambience */}
       <div className="pointer-events-none fixed inset-0 z-0 overflow-hidden" aria-hidden="true">
         {uniqueRoomImages.map((src) => (
           <img
@@ -696,10 +1047,23 @@ export default function App() {
             <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[11px] border border-[#f59e0b]/45 bg-[#f59e0b]/12 text-[#f59e0b]">
               <SmartHomeMark />
             </span>
-            <span className="min-w-0 truncate text-[14px] leading-snug font-bold tracking-tight text-white sm:text-[16px]">MÁY TÍNH MŨI NÉ SMART</span>
+            <span className="min-w-0 truncate text-[14px] leading-snug font-bold tracking-tight text-white sm:text-[16px]">
+              MÁY TÍNH MŨI NÉ SMART
+            </span>
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+            <button
+              type="button"
+              onClick={() => setShowPairModal(true)}
+              aria-label="Ghép đôi ESP32"
+              title="Ghép đôi ESP32"
+              className="inline-flex h-[36px] shrink-0 items-center justify-center gap-1.5 rounded-[10px] border border-[#38bdf8]/40 bg-[#10161e]/90 px-2.5 text-[12.5px] font-semibold text-[#bae6fd] transition-colors hover:border-[#38bdf8]/75 hover:text-white sm:h-[38px] sm:px-3"
+            >
+              <Bluetooth className="h-4 w-4 text-[#38bdf8]" />
+              <span className="hidden sm:inline">Ghép ESP32</span>
+            </button>
+
             <button
               type="button"
               onClick={() => openSettingsModal('general')}
@@ -713,7 +1077,7 @@ export default function App() {
 
             <button
               type="button"
-              onClick={() => setLoggedOut(true)}
+              onClick={handleSignOut}
               className="inline-flex h-[36px] w-[36px] shrink-0 items-center justify-center gap-1.5 rounded-[10px] border border-[#232f3e] bg-[#10161e]/90 text-[13px] font-semibold text-[#e2e8f0] transition-colors hover:border-[#334459] hover:bg-[#161f2b] sm:h-[38px] sm:w-auto sm:px-3"
               aria-label="Đăng xuất"
               title="Đăng xuất"
@@ -725,7 +1089,10 @@ export default function App() {
         </header>
 
         {/* Circular room switcher row */}
-        <nav aria-label="Chọn khu vực" className="no-scrollbar mt-3.5 flex items-start justify-between gap-1.5 overflow-x-auto pb-1 sm:mt-5 sm:justify-start sm:gap-3 sm:pb-2">
+        <nav
+          aria-label="Chọn khu vực"
+          className="no-scrollbar mt-3.5 flex items-start justify-between gap-1.5 overflow-x-auto pb-1 sm:mt-5 sm:justify-start sm:gap-3 sm:pb-2"
+        >
           {rooms.map((room) => {
             const active = room.id === selectedRoom;
             return (
@@ -816,9 +1183,36 @@ export default function App() {
           {/* Floating compact glowing glass device cards inside room photo */}
           <div className="relative z-10">
             {visibleDevices.length === 0 ? (
-              <div className="rounded-[12px] border border-white/15 bg-[#090d12]/45 px-3 py-4 text-center text-[12px] text-white/80 backdrop-blur-md">
-                Chưa có thiết bị nào trong <strong className="text-white">{selectedRoom}</strong>. Bấm{' '}
-                <strong className="text-white">+ Thêm</strong> để tạo mới.
+              <div className="rounded-[12px] border border-white/15 bg-[#090d12]/55 px-3 py-4 text-center text-[12px] text-white/85 backdrop-blur-md">
+                {roomConfigs.length === 0 && devices.length === 0 ? (
+                  <div className="flex flex-col items-center gap-2.5">
+                    <p>Tài khoản Firebase đã sẵn sàng. Bạn có thể tạo phòng & thiết bị mẫu hoặc ghép nối bo ESP32.</p>
+                    <div className="flex flex-wrap items-center justify-center gap-2">
+                      <button
+                        type="button"
+                        disabled={seedingSample}
+                        onClick={seedSampleHome}
+                        className="inline-flex items-center gap-1.5 rounded-[9px] bg-[#f59e0b] px-3 py-1.5 text-[11.5px] font-bold text-[#090d12] transition-colors hover:bg-[#fbbf24] disabled:opacity-60"
+                      >
+                        <Sparkles className="h-3.5 w-3.5" />
+                        <span>{seedingSample ? 'Đang khởi tạo...' : 'Khởi tạo phòng & thiết bị mẫu'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setShowPairModal(true)}
+                        className="inline-flex items-center gap-1.5 rounded-[9px] border border-[#38bdf8]/50 bg-[#0c1b29]/80 px-3 py-1.5 text-[11.5px] font-semibold text-[#bae6fd] transition-colors hover:bg-[#13293d]"
+                      >
+                        <Bluetooth className="h-3.5 w-3.5 text-[#38bdf8]" />
+                        <span>Ghép đôi ESP32</span>
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <span>
+                    Chưa có thiết bị nào trong <strong className="text-white">{selectedRoom}</strong>. Bấm{' '}
+                    <strong className="text-white">+ Thêm</strong> để tạo mới.
+                  </span>
+                )}
               </div>
             ) : (
               <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 sm:gap-2.5 md:grid-cols-4">
@@ -849,7 +1243,7 @@ export default function App() {
                         <div className="flex items-start justify-between gap-1.5">
                           <button
                             type="button"
-                            onClick={() => toggleDevice(device.id)}
+                            onClick={() => toggleDevice(device)}
                             aria-label={`${isOn ? 'Tắt' : 'Bật'} ${device.name}`}
                             className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[8px] border transition-colors sm:h-8 sm:w-8"
                             style={{
@@ -866,7 +1260,7 @@ export default function App() {
                             role="switch"
                             aria-checked={isOn}
                             aria-label={`Công tắc ${device.name}`}
-                            onClick={() => toggleDevice(device.id)}
+                            onClick={() => toggleDevice(device)}
                             className="relative mt-0.5 inline-flex h-[19px] w-[36px] shrink-0 items-center rounded-full border transition-colors"
                             style={{
                               background: isOn ? 'rgba(9,13,18,0.44)' : 'rgba(255,255,255,0.10)',
@@ -938,101 +1332,6 @@ export default function App() {
             )}
           </div>
         </section>
-
-        {/* Inline connected camera video frame for the active room */}
-        {roomCameras.length > 0 && (() => {
-          const inlineCam = roomCameras.find((c) => c.id === activeCameraId) ?? roomCameras[0];
-          const inlineCamImg =
-            rooms.find((r) => r.id === inlineCam.room)?.image ?? activeRoom.image ?? ALL_ROOMS_IMAGE;
-          return (
-            <section
-              aria-label={`Camera ${inlineCam.name}`}
-              className="mt-3 overflow-hidden rounded-[20px] border border-white/14 bg-[#0d131b] shadow-[0_20px_44px_-24px_rgba(0,0,0,0.85)]"
-            >
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 px-3 py-2 sm:px-4 sm:py-2.5">
-                <div className="flex min-w-0 items-center gap-2">
-                  <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[8px] border border-[#38bdf8]/35 bg-[#38bdf8]/12 text-[#38bdf8]">
-                    <Video className="h-3.5 w-3.5" />
-                  </span>
-                  <div className="min-w-0">
-                    <p className="truncate text-[12.5px] font-bold text-white sm:text-[13.5px]">
-                      {inlineCam.name}
-                    </p>
-                    <p className="truncate text-[10.5px] text-[#8b9bb0]">
-                      {inlineCam.room} · {inlineCam.brand}
-                    </p>
-                  </div>
-                </div>
-
-                <div className="flex shrink-0 items-center gap-1.5">
-                  {roomCameras.length > 1 &&
-                    roomCameras.map((cam, idx) => (
-                      <button
-                        key={cam.id}
-                        type="button"
-                        onClick={() => setActiveCameraId(cam.id)}
-                        className={`h-[26px] rounded-[7px] border px-2 text-[10.5px] font-semibold transition-colors ${
-                          cam.id === inlineCam.id
-                            ? 'border-[#f59e0b]/60 bg-[#f59e0b]/18 text-[#fcd34d]'
-                            : 'border-white/12 bg-white/5 text-[#9fb0c3] hover:text-white'
-                        }`}
-                      >
-                        Cam {idx + 1}
-                      </button>
-                    ))}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setActiveCameraId(inlineCam.id);
-                      setShowCameraForm(false);
-                      setShowCameraModal(true);
-                    }}
-                    className="inline-flex h-[26px] items-center gap-1 rounded-[7px] border border-white/16 bg-white/6 px-2 text-[10.5px] font-semibold text-white transition-colors hover:border-white/35 hover:bg-white/12"
-                  >
-                    <span>Xem lớn</span>
-                  </button>
-                </div>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setActiveCameraId(inlineCam.id);
-                  setShowCameraForm(false);
-                  setShowCameraModal(true);
-                }}
-                className="group relative block aspect-[16/9] max-h-[250px] w-full overflow-hidden bg-[#06090e] text-left sm:max-h-[310px]"
-              >
-                <img
-                  src={inlineCamImg}
-                  alt={inlineCam.name}
-                  className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-[1.02]"
-                />
-                <div className="pointer-events-none absolute inset-0 bg-[linear-gradient(180deg,rgba(7,10,15,0.22)_0%,transparent_40%,rgba(7,10,15,0.65)_100%)]" />
-                <div className="absolute right-2.5 bottom-2.5 flex items-center gap-1.5 rounded-[7px] bg-black/65 px-2 py-1 font-mono text-[10.5px] text-white backdrop-blur-sm">
-                  <span
-                    className={`h-1.5 w-1.5 rounded-full ${
-                      inlineCam.online ? 'bg-[#34d399]' : 'bg-[#94a3b8]'
-                    }`}
-                  />
-                  <span>{cameraClock || lastUpdated}</span>
-                </div>
-              </button>
-            </section>
-          );
-        })()}
-
-        {/* Realtime status line */}
-        <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-[12px] text-[#8b9bb0] tabular-nums sm:mt-3.5 sm:text-[13px]">
-          <span className="inline-flex items-center gap-1.5 text-[#34d399]">
-            <Radio className="h-3.5 w-3.5" />
-            Trực tiếp
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <Clock className="h-3.5 w-3.5 text-[#5d6c80]" />
-            Cập nhật {lastUpdated}
-          </span>
-        </div>
       </div>
 
       {/* Add Device Modal */}
@@ -1077,22 +1376,24 @@ export default function App() {
                 <label htmlFor="add-dev-room" className="mb-1.5 block text-xs font-semibold text-[#8b9bb0]">
                   Khu vực
                 </label>
-                <div className="mb-2 flex flex-wrap gap-1.5">
-                  {roomConfigs.map((r) => (
-                    <button
-                      key={r.id}
-                      type="button"
-                      onClick={() => setAddRoom(r.id)}
-                      className={`rounded-[8px] border px-2.5 py-1 text-[11px] font-semibold ${
-                        addRoom.trim() === r.id
-                          ? 'border-[#f59e0b]/60 bg-[#f59e0b]/15 text-[#fcd34d]'
-                          : 'border-[#1e2836] bg-[#151d28] text-[#8b9bb0]'
-                      }`}
-                    >
-                      {r.id}
-                    </button>
-                  ))}
-                </div>
+                {roomConfigs.length > 0 && (
+                  <div className="mb-2 flex flex-wrap gap-1.5">
+                    {roomConfigs.map((r) => (
+                      <button
+                        key={r.docId}
+                        type="button"
+                        onClick={() => setAddRoom(r.id)}
+                        className={`rounded-[8px] border px-2.5 py-1 text-[11px] font-semibold ${
+                          addRoom.trim() === r.id
+                            ? 'border-[#f59e0b]/60 bg-[#f59e0b]/15 text-[#fcd34d]'
+                            : 'border-[#1e2836] bg-[#151d28] text-[#8b9bb0]'
+                        }`}
+                      >
+                        {r.id}
+                      </button>
+                    ))}
+                  </div>
+                )}
                 <input
                   id="add-dev-room"
                   value={addRoom}
@@ -1132,9 +1433,10 @@ export default function App() {
                 </button>
                 <button
                   type="submit"
-                  className="min-h-[40px] rounded-[10px] bg-[#f59e0b] px-4 text-xs font-bold text-[#090d12] hover:bg-[#fbbf24]"
+                  disabled={savingDevice}
+                  className="min-h-[40px] rounded-[10px] bg-[#f59e0b] px-4 text-xs font-bold text-[#090d12] hover:bg-[#fbbf24] disabled:opacity-60"
                 >
-                  Thêm thiết bị
+                  {savingDevice ? 'Đang lưu...' : 'Thêm thiết bị'}
                 </button>
               </div>
             </form>
@@ -1183,22 +1485,24 @@ export default function App() {
                 <label htmlFor="edit-dev-room" className="mb-1.5 block text-xs font-semibold text-[#8b9bb0]">
                   Khu vực
                 </label>
-                <div className="mb-2 flex flex-wrap gap-1.5">
-                  {roomConfigs.map((r) => (
-                    <button
-                      key={r.id}
-                      type="button"
-                      onClick={() => setEditRoom(r.id)}
-                      className={`rounded-[8px] border px-2.5 py-1 text-[11px] font-semibold ${
-                        editRoom.trim() === r.id
-                          ? 'border-[#f59e0b]/60 bg-[#f59e0b]/15 text-[#fcd34d]'
-                          : 'border-[#1e2836] bg-[#151d28] text-[#8b9bb0]'
-                      }`}
-                    >
-                      {r.id}
-                    </button>
-                  ))}
-                </div>
+                {roomConfigs.length > 0 && (
+                  <div className="mb-2 flex flex-wrap gap-1.5">
+                    {roomConfigs.map((r) => (
+                      <button
+                        key={r.docId}
+                        type="button"
+                        onClick={() => setEditRoom(r.id)}
+                        className={`rounded-[8px] border px-2.5 py-1 text-[11px] font-semibold ${
+                          editRoom.trim() === r.id
+                            ? 'border-[#f59e0b]/60 bg-[#f59e0b]/15 text-[#fcd34d]'
+                            : 'border-[#1e2836] bg-[#151d28] text-[#8b9bb0]'
+                        }`}
+                      >
+                        {r.id}
+                      </button>
+                    ))}
+                  </div>
+                )}
                 <input
                   id="edit-dev-room"
                   value={editRoom}
@@ -1231,8 +1535,9 @@ export default function App() {
               <div className="flex items-center justify-between gap-2 pt-1">
                 <button
                   type="button"
+                  disabled={savingDevice}
                   onClick={deleteEditingDevice}
-                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-[10px] border border-[#f87171]/40 bg-[#f87171]/12 px-3 text-xs font-semibold text-[#fecaca]"
+                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-[10px] border border-[#f87171]/40 bg-[#f87171]/12 px-3 text-xs font-semibold text-[#fecaca] disabled:opacity-60"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                   Xóa
@@ -1247,96 +1552,14 @@ export default function App() {
                   </button>
                   <button
                     type="submit"
-                    className="min-h-[40px] rounded-[10px] bg-[#f59e0b] px-4 text-xs font-bold text-[#090d12] hover:bg-[#fbbf24]"
+                    disabled={savingDevice}
+                    className="min-h-[40px] rounded-[10px] bg-[#f59e0b] px-4 text-xs font-bold text-[#090d12] hover:bg-[#fbbf24] disabled:opacity-60"
                   >
                     Lưu
                   </button>
                 </div>
               </div>
             </form>
-          </div>
-        </div>
-      )}
-
-      {/* Tuya Modal */}
-      {showTuyaModal && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
-          onClick={() => setShowTuyaModal(false)}
-        >
-          <div
-            className="w-full max-w-[420px] rounded-[18px] border border-[#2c3a4e] bg-[#111720] p-5"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="mb-4 flex items-center justify-between gap-2">
-              <h2 className="text-base font-bold text-white">Kết nối Tuya</h2>
-              <button
-                type="button"
-                onClick={() => setShowTuyaModal(false)}
-                aria-label="Đóng"
-                className="flex h-8 w-8 items-center justify-center rounded-lg text-[#8b9bb0] hover:bg-[#1b2533]"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            {tuyaConnected ? (
-              <div className="space-y-4">
-                <div className="rounded-[12px] border border-[#1d6e52] bg-[#0e2d24]/70 px-3.5 py-3 text-sm text-[#34d399]">
-                  Đã kết nối tài khoản Tuya / Smart Life.
-                </div>
-                <div className="flex justify-end gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setTuyaConnected(false);
-                      setShowTuyaModal(false);
-                    }}
-                    className="min-h-[40px] rounded-[10px] border border-[#f87171]/40 bg-[#f87171]/12 px-3.5 text-xs font-semibold text-[#fecaca]"
-                  >
-                    Ngắt kết nối
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setLastUpdated(formatClock(new Date()));
-                      setShowTuyaModal(false);
-                    }}
-                    className="min-h-[40px] rounded-[10px] bg-[#f59e0b] px-4 text-xs font-bold text-[#090d12]"
-                  >
-                    Đồng bộ
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  setTuyaConnected(true);
-                  setShowTuyaModal(false);
-                }}
-                className="space-y-3"
-              >
-                <label htmlFor="tuya-code" className="block text-xs font-semibold text-[#8b9bb0]">
-                  User Code Tuya / Smart Life
-                </label>
-                <input
-                  id="tuya-code"
-                  value={tuyaUserCode}
-                  onChange={(e) => setTuyaUserCode(e.target.value)}
-                  placeholder="Ví dụ: AbC1234"
-                  required
-                  className="min-h-[44px] w-full rounded-[11px] border border-[#1e2836] bg-[#090d12] px-3.5 text-sm text-white focus:border-[#f59e0b] focus:outline-none"
-                />
-                <button
-                  type="submit"
-                  className="min-h-[44px] w-full rounded-[11px] bg-[#f59e0b] text-sm font-bold text-[#090d12]"
-                >
-                  Kết nối lại
-                </button>
-              </form>
-            )}
           </div>
         </div>
       )}
@@ -1382,272 +1605,7 @@ export default function App() {
         </div>
       )}
 
-      {/* Camera Modal (multi-camera with rooms) */}
-      {showCameraModal && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
-          onClick={() => {
-            setShowCameraModal(false);
-            setShowCameraForm(false);
-          }}
-        >
-          <div
-            className="max-h-[90dvh] w-full max-w-[740px] overflow-y-auto rounded-[18px] border border-[#2c3a4e] bg-[#111720] p-5"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="mb-3 flex items-center justify-between gap-2">
-              <h2 className="truncate text-base font-bold text-white">
-                {showCameraForm
-                  ? editingCamera
-                    ? 'Chỉnh sửa camera'
-                    : 'Thêm camera mới'
-                  : activeCamera
-                    ? activeCamera.name
-                    : 'Quản lý camera'}
-              </h2>
-              <div className="flex items-center gap-2">
-                {!showCameraForm && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEditingCamera(null);
-                      setCamName('');
-                      setCamRoom(selectedRoom !== 'Tất cả' ? selectedRoom : 'Phòng khách');
-                      setCamBrand('Yoosee');
-                      setCamIdInput('');
-                      setCamError('');
-                      setShowCameraForm(true);
-                    }}
-                    className="inline-flex min-h-[34px] items-center gap-1 rounded-[9px] border border-[#2c3a4e] bg-[#151d28] px-2.5 text-xs font-semibold text-[#eef2f6] hover:border-[#f59e0b]/60"
-                  >
-                    <Plus className="h-3.5 w-3.5" /> Thêm camera
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowCameraModal(false);
-                    setShowCameraForm(false);
-                  }}
-                  aria-label="Đóng camera"
-                  className="flex h-8 w-8 items-center justify-center rounded-lg text-[#8b9bb0] hover:bg-[#1b2533]"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              </div>
-            </div>
-
-            {showCameraForm ? (
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  const cleanName = camName.trim();
-                  const cleanRoom = camRoom.trim() || 'Khác';
-                  if (!cleanName) {
-                    setCamError('Vui lòng nhập tên camera.');
-                    return;
-                  }
-                  if (editingCamera) {
-                    setCameras((prev) =>
-                      prev.map((c) =>
-                        c.id === editingCamera.id
-                          ? { ...c, name: cleanName, room: cleanRoom, brand: camBrand }
-                          : c
-                      )
-                    );
-                    setActiveCameraId(editingCamera.id);
-                  } else {
-                    let nextId = slugifyCameraId(camIdInput.trim() || cleanName);
-                    if (cameras.some((c) => c.id === nextId)) {
-                      nextId = `${nextId}_${Date.now().toString(36).slice(-3)}`;
-                    }
-                    setCameras((prev) => [
-                      ...prev,
-                      { id: nextId, name: cleanName, room: cleanRoom, brand: camBrand, online: false },
-                    ]);
-                    setActiveCameraId(nextId);
-                  }
-                  setShowCameraForm(false);
-                }}
-                className="space-y-3.5"
-              >
-                <div>
-                  <label htmlFor="cam-name" className="mb-1 block text-xs font-semibold text-[#8b9bb0]">
-                    Tên camera
-                  </label>
-                  <input
-                    id="cam-name"
-                    value={camName}
-                    onChange={(e) => setCamName(e.target.value)}
-                    maxLength={80}
-                    placeholder="Ví dụ: Camera phòng khách"
-                    className="min-h-[42px] w-full rounded-[10px] border border-[#1e2836] bg-[#090d12] px-3 text-sm text-white focus:border-[#f59e0b] focus:outline-none"
-                  />
-                </div>
-                <div>
-                  <label htmlFor="cam-room" className="mb-1 block text-xs font-semibold text-[#8b9bb0]">
-                    Khu vực
-                  </label>
-                  <div className="mb-2 flex flex-wrap gap-1.5">
-                    {roomConfigs.map((r) => (
-                      <button
-                        key={r.id}
-                        type="button"
-                        onClick={() => setCamRoom(r.id)}
-                        className={`rounded-[8px] border px-2.5 py-1 text-[11px] font-semibold ${
-                          camRoom.trim() === r.id
-                            ? 'border-[#f59e0b]/60 bg-[#f59e0b]/15 text-[#fcd34d]'
-                            : 'border-[#1e2836] bg-[#151d28] text-[#8b9bb0]'
-                        }`}
-                      >
-                        {r.id}
-                      </button>
-                    ))}
-                  </div>
-                  <input
-                    id="cam-room"
-                    value={camRoom}
-                    onChange={(e) => setCamRoom(e.target.value)}
-                    maxLength={60}
-                    className="min-h-[42px] w-full rounded-[10px] border border-[#1e2836] bg-[#090d12] px-3 text-sm text-white focus:border-[#f59e0b] focus:outline-none"
-                  />
-                </div>
-                <div>
-                  <label htmlFor="cam-brand" className="mb-1 block text-xs font-semibold text-[#8b9bb0]">
-                    Hãng camera
-                  </label>
-                  <select
-                    id="cam-brand"
-                    value={camBrand}
-                    onChange={(e) => setCamBrand(e.target.value)}
-                    className="min-h-[42px] w-full rounded-[10px] border border-[#1e2836] bg-[#090d12] px-3 text-sm text-white focus:border-[#f59e0b] focus:outline-none"
-                  >
-                    {CAMERA_BRANDS.map((b) => (
-                      <option key={b} value={b}>
-                        {b}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label htmlFor="cam-id" className="mb-1 block text-xs font-semibold text-[#8b9bb0]">
-                    Mã camera (CAMERA_ID, tùy chọn)
-                  </label>
-                  <input
-                    id="cam-id"
-                    value={camIdInput}
-                    onChange={(e) => setCamIdInput(e.target.value)}
-                    disabled={!!editingCamera}
-                    maxLength={48}
-                    placeholder="Ví dụ: cam_khach"
-                    className="min-h-[42px] w-full rounded-[10px] border border-[#1e2836] bg-[#090d12] px-3 font-mono text-sm text-white disabled:opacity-60 focus:border-[#f59e0b] focus:outline-none"
-                  />
-                </div>
-                {camError && <p className="text-xs text-[#fecaca]">{camError}</p>}
-                <div className="flex justify-end gap-2 pt-1">
-                  <button
-                    type="button"
-                    onClick={() => setShowCameraForm(false)}
-                    className="min-h-[38px] rounded-[10px] border border-[#1e2836] bg-[#151d28] px-3.5 text-xs font-semibold text-[#eef2f6]"
-                  >
-                    Hủy
-                  </button>
-                  <button
-                    type="submit"
-                    className="min-h-[38px] rounded-[10px] bg-[#f59e0b] px-4 text-xs font-bold text-[#090d12]"
-                  >
-                    {editingCamera ? 'Lưu' : 'Thêm camera'}
-                  </button>
-                </div>
-              </form>
-            ) : (
-              <>
-                <div className="mb-3 flex flex-wrap gap-1.5">
-                  {cameras.map((cam) => {
-                    const isCur = activeCamera?.id === cam.id;
-                    return (
-                      <button
-                        key={cam.id}
-                        type="button"
-                        onClick={() => setActiveCameraId(cam.id)}
-                        className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-[10px] border px-2.5 text-xs font-semibold ${
-                          isCur
-                            ? 'border-[#f59e0b]/55 bg-[#f59e0b]/15 text-white'
-                            : 'border-[#1e2836] bg-[#151d28] text-[#8b9bb0]'
-                        }`}
-                      >
-                        <span
-                          className={`h-2 w-2 rounded-full ${cam.online ? 'bg-[#34d399]' : 'bg-[#5d6c80]'}`}
-                        />
-                        <span>{cam.name}</span>
-                        <span className={`text-[11px] font-normal ${isCur ? 'text-[#fcd34d]' : 'text-[#5d6c80]'}`}>
-                          {cam.room}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-
-                {activeCamera ? (
-                  <>
-                    <div className="relative aspect-video w-full overflow-hidden rounded-[14px] border border-[#1e2836] bg-[#070a0f]">
-                      <img
-                        src={rooms.find((r) => r.id === activeCamera.room)?.image ?? ALL_ROOMS_IMAGE}
-                        alt={activeCamera.name}
-                        className="h-full w-full object-cover"
-                      />
-                      <div className="absolute right-3 bottom-3 rounded-md bg-black/65 px-2 py-1 font-mono text-[11px] text-white backdrop-blur-sm">
-                        {cameraClock} · {activeCamera.room}
-                      </div>
-                    </div>
-                    <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-[#8b9bb0]">
-                      <span>
-                        Khu vực: <strong className="text-white">{activeCamera.room}</strong> · Hãng:{' '}
-                        <strong className="text-white">{activeCamera.brand}</strong> ·{' '}
-                        <code className="rounded bg-[#090d12] px-1.5 py-0.5 text-[#fcd34d]">
-                          CAMERA_ID=&quot;{activeCamera.id}&quot;
-                        </code>
-                      </span>
-                      <div className="flex gap-2">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setEditingCamera(activeCamera);
-                            setCamName(activeCamera.name);
-                            setCamRoom(activeCamera.room);
-                            setCamBrand(activeCamera.brand);
-                            setCamIdInput(activeCamera.id);
-                            setCamError('');
-                            setShowCameraForm(true);
-                          }}
-                          className="min-h-[36px] rounded-[10px] border border-[#1e2836] bg-[#151d28] px-3 text-xs font-semibold text-white"
-                        >
-                          Sửa
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setCameras((prev) => prev.filter((c) => c.id !== activeCamera.id))}
-                          className="min-h-[36px] rounded-[10px] border border-[#f87171]/40 bg-[#f87171]/12 px-3 text-xs font-semibold text-[#fecaca]"
-                        >
-                          Xóa
-                        </button>
-                      </div>
-                    </div>
-                  </>
-                ) : (
-                  <div className="rounded-[14px] border border-dashed border-[#2c3a4e] bg-[#090d12] px-4 py-10 text-center text-xs text-[#8b9bb0]">
-                    Chưa có camera nào. Bấm <strong>+ Thêm camera</strong> để thêm theo khu vực.
-                  </div>
-                )}
-              </>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* Unified Settings Modal: Chung (moved header actions), Khu vực (add/edit/delete), AI & API */}
+      {/* Unified Settings Modal: Chung, Khu vực, Firebase & AI */}
       {showAiModal && (
         <div
           role="dialog"
@@ -1681,7 +1639,7 @@ export default function App() {
               {[
                 { id: 'general' as const, label: 'Chung' },
                 { id: 'rooms' as const, label: 'Khu vực' },
-                { id: 'ai' as const, label: 'AI & API' },
+                { id: 'ai' as const, label: 'Firebase & AI' },
               ].map((t) => (
                 <button
                   key={t.id}
@@ -1689,7 +1647,7 @@ export default function App() {
                   onClick={() => {
                     setSettingsTab(t.id);
                     setShowRoomForm(false);
-                    setConfirmDeleteRoomId(null);
+                    setConfirmDeleteRoomDocId(null);
                   }}
                   className={`min-h-[36px] rounded-[9px] text-[12.5px] font-semibold transition-colors ${
                     settingsTab === t.id
@@ -1704,9 +1662,42 @@ export default function App() {
 
             {settingsTab === 'general' && (
               <div className="space-y-2.5">
-                <p className="mb-2 text-[12px] text-[#8b9bb0]">
-                  Các nút điều khiển nhanh đã được gom gọn vào đây để màn hình chính thông thoáng hơn.
-                </p>
+                <div className="flex items-center justify-between gap-3 rounded-[12px] border border-[#1d6e52]/70 bg-[#0e2d24]/55 px-3.5 py-2.5">
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[9px] border border-[#1d6e52] bg-[#0e2d24] text-[#34d399]">
+                      <Cloud className="h-4 w-4" />
+                    </span>
+                    <div className="min-w-0">
+                      <p className="truncate text-[13px] font-semibold text-white">Đã kết nối Firebase</p>
+                      <p className="truncate text-[11px] text-[#a7f3d0]">{user.email}</p>
+                    </div>
+                  </div>
+                  <span className="shrink-0 rounded-[8px] border border-[#1d6e52] bg-[#0e2d24] px-2 py-0.5 text-[11px] font-semibold text-[#34d399]">
+                    Trực tuyến
+                  </span>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowAiModal(false);
+                    setShowPairModal(true);
+                  }}
+                  className="flex w-full items-center justify-between gap-3 rounded-[12px] border border-[#38bdf8]/40 bg-[#0b131d] px-3.5 py-3 text-left transition-colors hover:border-[#38bdf8]/70 hover:bg-[#101c2b]"
+                >
+                  <span className="flex items-center gap-3">
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] border border-[#38bdf8]/40 bg-[#38bdf8]/12 text-[#38bdf8]">
+                      <Bluetooth className="h-4 w-4" />
+                    </span>
+                    <span>
+                      <span className="block text-[13.5px] font-semibold text-white">Ghép đôi ESP32 tự động</span>
+                      <span className="block text-[11.5px] text-[#8b9bb0]">Quét Bluetooth 1 chạm hoặc WiFi MTMN-SMART-SETUP</span>
+                    </span>
+                  </span>
+                  <span className="shrink-0 rounded-[8px] border border-[#38bdf8]/40 bg-[#38bdf8]/12 px-2 py-0.5 text-[11px] font-semibold text-[#7dd3fc]">
+                    Tuya Mode
+                  </span>
+                </button>
 
                 <button
                   type="button"
@@ -1722,70 +1713,29 @@ export default function App() {
                     </span>
                     <span>
                       <span className="block text-[13.5px] font-semibold text-white">Thêm thiết bị</span>
-                      <span className="block text-[11.5px] text-[#8b9bb0]">Tạo công tắc, đèn, quạt mới</span>
+                      <span className="block text-[11.5px] text-[#8b9bb0]">Tạo công tắc, đèn, quạt mới trên Firebase</span>
                     </span>
                   </span>
                 </button>
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowAiModal(false);
-                    setShowCameraForm(false);
-                    if (roomCameras.length > 0 && !roomCameras.some((c) => c.id === activeCameraId)) {
-                      setActiveCameraId(roomCameras[0].id);
-                    }
-                    setShowCameraModal(true);
-                  }}
-                  className="flex w-full items-center justify-between gap-3 rounded-[12px] border border-[#1e2836] bg-[#0b1017] px-3.5 py-3 text-left transition-colors hover:border-[#38bdf8]/50 hover:bg-[#121a24]"
-                >
-                  <span className="flex items-center gap-3">
-                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] border border-[#38bdf8]/35 bg-[#38bdf8]/12 text-[#38bdf8]">
-                      <Video className="h-4 w-4" />
-                    </span>
-                    <span>
-                      <span className="block text-[13.5px] font-semibold text-white">Camera</span>
-                      <span className="block text-[11.5px] text-[#8b9bb0]">Xem trực tiếp và thêm/sửa camera</span>
-                    </span>
-                  </span>
-                  <span className="shrink-0 rounded-[8px] border border-[#232f3e] bg-[#151d28] px-2 py-0.5 text-[11px] font-semibold text-[#cbd5e1] tabular-nums">
-                    {cameras.length} cam
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowAiModal(false);
-                    setShowTuyaModal(true);
-                  }}
-                  className="flex w-full items-center justify-between gap-3 rounded-[12px] border border-[#1e2836] bg-[#0b1017] px-3.5 py-3 text-left transition-colors hover:border-[#34d399]/50 hover:bg-[#121a24]"
-                >
-                  <span className="flex items-center gap-3">
-                    <span
-                      className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] border ${
-                        tuyaConnected
-                          ? 'border-[#1d6e52] bg-[#0e2d24] text-[#34d399]'
-                          : 'border-[#2c3a4e] bg-[#151d28] text-[#9fb0c3]'
-                      }`}
-                    >
-                      <Cloud className="h-4 w-4" />
-                    </span>
-                    <span>
-                      <span className="block text-[13.5px] font-semibold text-white">Kết nối Tuya</span>
-                      <span className="block text-[11.5px] text-[#8b9bb0]">Đồng bộ tài khoản Tuya / Smart Life</span>
-                    </span>
-                  </span>
-                  <span
-                    className={`shrink-0 rounded-[8px] border px-2 py-0.5 text-[11px] font-semibold ${
-                      tuyaConnected
-                        ? 'border-[#1d6e52] bg-[#0e2d24] text-[#34d399]'
-                        : 'border-[#2c3a4e] bg-[#151d28] text-[#94a3b8]'
-                    }`}
+                {roomConfigs.length === 0 && devices.length === 0 && (
+                  <button
+                    type="button"
+                    disabled={seedingSample}
+                    onClick={seedSampleHome}
+                    className="flex w-full items-center justify-between gap-3 rounded-[12px] border border-[#1e2836] bg-[#0b1017] px-3.5 py-3 text-left transition-colors hover:border-[#f59e0b]/50 hover:bg-[#121a24] disabled:opacity-60"
                   >
-                    {tuyaConnected ? 'Đã nối' : 'Chưa nối'}
-                  </span>
-                </button>
+                    <span className="flex items-center gap-3">
+                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] border border-[#f59e0b]/35 bg-[#f59e0b]/12 text-[#f59e0b]">
+                        <Sparkles className="h-4 w-4" />
+                      </span>
+                      <span>
+                        <span className="block text-[13.5px] font-semibold text-white">Khởi tạo dữ liệu mẫu</span>
+                        <span className="block text-[11.5px] text-[#8b9bb0]">Tạo nhanh 5 phòng và 2 công tắc mẫu</span>
+                      </span>
+                    </span>
+                  </button>
+                )}
 
                 <button
                   type="button"
@@ -1797,7 +1747,7 @@ export default function App() {
                       <RefreshCw className={`h-4 w-4 ${refreshing ? 'animate-spin' : ''}`} />
                     </span>
                     <span>
-                      <span className="block text-[13.5px] font-semibold text-white">Làm mới dữ liệu</span>
+                      <span className="block text-[13.5px] font-semibold text-white">Làm mới đồng bộ</span>
                       <span className="block text-[11.5px] text-[#8b9bb0] tabular-nums">
                         Cập nhật lần cuối: {lastUpdated}
                       </span>
@@ -1851,7 +1801,7 @@ export default function App() {
                   <form onSubmit={submitRoomForm} className="space-y-3.5">
                     <div className="flex items-center justify-between">
                       <h3 className="text-sm font-bold text-white">
-                        {editingRoomId ? `Sửa khu vực: ${editingRoomId}` : 'Thêm khu vực mới'}
+                        {editingRoomDocId ? `Sửa khu vực: ${editingRoomOldName}` : 'Thêm khu vực mới'}
                       </h3>
                       <button
                         type="button"
@@ -1971,9 +1921,10 @@ export default function App() {
                       </button>
                       <button
                         type="submit"
-                        className="min-h-[38px] rounded-[10px] bg-[#f59e0b] px-4 text-xs font-bold text-[#090d12] hover:bg-[#fbbf24]"
+                        disabled={savingRoom}
+                        className="min-h-[38px] rounded-[10px] bg-[#f59e0b] px-4 text-xs font-bold text-[#090d12] hover:bg-[#fbbf24] disabled:opacity-60"
                       >
-                        {editingRoomId ? 'Lưu khu vực' : 'Thêm khu vực'}
+                        {savingRoom ? 'Đang lưu...' : editingRoomDocId ? 'Lưu khu vực' : 'Thêm khu vực'}
                       </button>
                     </div>
                   </form>
@@ -1981,7 +1932,7 @@ export default function App() {
                   <div className="space-y-2.5">
                     <div className="flex items-center justify-between gap-2 pb-1">
                       <p className="text-[12px] text-[#8b9bb0]">
-                        Tùy chỉnh danh sách khu vực hiển thị trên màn hình chính.
+                        Danh sách khu vực đồng bộ theo thời gian thực qua Firebase.
                       </p>
                       <button
                         type="button"
@@ -1999,11 +1950,10 @@ export default function App() {
                     ) : (
                       roomConfigs.map((room) => {
                         const devCount = devices.filter((d) => d.room === room.id).length;
-                        const camCount = cameras.filter((c) => c.room === room.id).length;
-                        const isConfirming = confirmDeleteRoomId === room.id;
+                        const isConfirming = confirmDeleteRoomDocId === room.docId;
                         return (
                           <div
-                            key={room.id}
+                            key={room.docId}
                             className="rounded-[12px] border border-[#1e2836] bg-[#0b1017] p-2.5"
                           >
                             <div className="flex items-center justify-between gap-2.5">
@@ -2026,7 +1976,7 @@ export default function App() {
                                     {room.id}
                                   </p>
                                   <p className="truncate text-[11px] text-[#8b9bb0] tabular-nums">
-                                    Nhãn: {room.short} · {devCount} thiết bị · {camCount} cam
+                                    Nhãn: {room.short} · {devCount} thiết bị
                                   </p>
                                 </div>
                               </div>
@@ -2043,7 +1993,7 @@ export default function App() {
                                 <button
                                   type="button"
                                   onClick={() =>
-                                    setConfirmDeleteRoomId(isConfirming ? null : room.id)
+                                    setConfirmDeleteRoomDocId(isConfirming ? null : room.docId)
                                   }
                                   aria-label={`Xóa ${room.id}`}
                                   title="Xóa khu vực"
@@ -2057,22 +2007,23 @@ export default function App() {
                             {isConfirming && (
                               <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-[9px] border border-[#f87171]/35 bg-[#2a1216]/70 px-3 py-2 text-[11.5px] text-[#fecaca]">
                                 <span>
-                                  {devCount > 0 || camCount > 0
-                                    ? `Xóa "${room.id}"? ${devCount} thiết bị, ${camCount} cam sẽ chuyển sang khu vực khác.`
+                                  {devCount > 0
+                                    ? `Xóa "${room.id}"? ${devCount} thiết bị sẽ chuyển sang khu vực khác.`
                                     : `Xác nhận xóa khu vực "${room.id}"?`}
                                 </span>
                                 <div className="flex gap-1.5">
                                   <button
                                     type="button"
-                                    onClick={() => setConfirmDeleteRoomId(null)}
+                                    onClick={() => setConfirmDeleteRoomDocId(null)}
                                     className="rounded-[7px] border border-[#2c3a4e] bg-[#151d28] px-2.5 py-1 text-[11px] font-semibold text-[#eef2f6]"
                                   >
                                     Hủy
                                   </button>
                                   <button
                                     type="button"
-                                    onClick={() => deleteRoomConfig(room.id)}
-                                    className="rounded-[7px] bg-[#ef4444] px-2.5 py-1 text-[11px] font-bold text-white"
+                                    disabled={savingRoom}
+                                    onClick={() => deleteRoomConfig(room)}
+                                    className="rounded-[7px] bg-[#ef4444] px-2.5 py-1 text-[11px] font-bold text-white disabled:opacity-60"
                                   >
                                     Xóa
                                   </button>
@@ -2090,41 +2041,104 @@ export default function App() {
 
             {settingsTab === 'ai' && (
               <>
-                <p className="mb-4 text-[12.5px] leading-relaxed text-[#8b9bb0]">
-                  AI (Xiaozhi hoặc trợ lý riêng) kết nối trực tiếp vào VPS bằng header{' '}
-                  <code className="rounded bg-[#090d12] px-1.5 py-0.5 text-[#fcd34d]">X-Api-Key</code>{' '}
-                  (lấy trong <code className="rounded bg-[#090d12] px-1.5 py-0.5 text-[#eef2f6]">/opt/quangia/CREDENTIALS.txt</code>).
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-[11px] border border-[#38bdf8]/35 bg-[#0c1824] px-3 py-2.5">
+                  <span className="text-[12px] text-[#bae6fd]">
+                    Nạp WiFi & tài khoản vào ESP32 không cần chép tay:
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowAiModal(false);
+                      setShowPairModal(true);
+                    }}
+                    className="inline-flex items-center gap-1 rounded-[8px] bg-[#38bdf8] px-2.5 py-1 text-[11.5px] font-bold text-[#090d12] hover:bg-[#7dd3fc]"
+                  >
+                    <Bluetooth className="h-3.5 w-3.5" /> Mở trình ghép đôi
+                  </button>
+                </div>
+
+                <p className="mb-3 text-[12.5px] leading-relaxed text-[#8b9bb0]">
+                  Ứng dụng đang đồng bộ dữ liệu trực tiếp qua <strong className="text-white">Firebase Firestore</strong> (không cần VPS). Bạn có thể sao chép thông tin bên dưới để kết nối ESP32 hoặc trợ lý AI.
                 </p>
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    setAiConfig({
-                      vpsUrl: aiVpsDraft.trim().replace(/\/+$/, ''),
-                      aiServerUrl: aiServerDraft.trim().replace(/\/+$/, ''),
-                      apiKey: aiKeyDraft.trim(),
-                    });
-                    setAiSavedNotice(true);
-                  }}
-                  className="space-y-3.5"
-                >
+
+                <div className="mb-4 space-y-2">
+                  {[
+                    {
+                      id: 'uid',
+                      label: 'User UID (dùng cho ESP32 / Android)',
+                      val: user.uid,
+                      display: user.uid,
+                    },
+                    {
+                      id: 'rest',
+                      label: 'Firestore REST Endpoint (devices)',
+                      val: firestoreRestDevicesUrl,
+                      display: firestoreRestDevicesUrl,
+                    },
+                    {
+                      id: 'token',
+                      label: 'Token kết nối (dán vào Android APK / ESP32)',
+                      val: user.refreshToken,
+                      display: user.refreshToken ? '••••••••••••••••••••••••••••' : 'Chưa có token',
+                    },
+                  ].map((item) => (
+                    <div
+                      key={item.id}
+                      className="flex items-center justify-between gap-2 rounded-[10px] border border-[#1e2836] bg-[#090d12] px-3 py-2"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-[11px] text-[#8b9bb0]">{item.label}</p>
+                        <p className="truncate font-mono text-[12px] text-[#eef2f6]">{item.display}</p>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={!item.val}
+                        onClick={async () => {
+                          if (!item.val) return;
+                          try {
+                            await navigator.clipboard.writeText(item.val);
+                            setCopiedEndpoint(item.id);
+                            window.setTimeout(() => setCopiedEndpoint(''), 1800);
+                          } catch {
+                            // ignore clipboard errors
+                          }
+                        }}
+                        className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg border border-[#232f3e] bg-[#151d28] px-2.5 text-[11px] font-semibold text-[#eef2f6] hover:border-[#f59e0b]/60 disabled:opacity-50"
+                      >
+                        {copiedEndpoint === item.id ? (
+                          <>
+                            <Check className="h-3.5 w-3.5 text-[#34d399]" /> Đã chép
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="h-3.5 w-3.5" /> Chép
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  ))}
+                </div>
+
+                <form onSubmit={saveSystemSettings} className="space-y-3.5">
                   <div>
-                    <label htmlFor="ai-vps-url" className="mb-1 block text-xs font-semibold text-[#8b9bb0]">
-                      Địa chỉ VPS (Backend API)
+                    <label htmlFor="ai-node-id" className="mb-1 block text-xs font-semibold text-[#8b9bb0]">
+                      Mã bo mạch ESP32 (NODE_ID)
                     </label>
                     <input
-                      id="ai-vps-url"
-                      value={aiVpsDraft}
+                      id="ai-node-id"
+                      value={aiNodeIdDraft}
                       onChange={(e) => {
-                        setAiVpsDraft(e.target.value);
+                        setAiNodeIdDraft(e.target.value);
                         setAiSavedNotice(false);
                       }}
-                      placeholder="http://IP_VPS/home"
+                      maxLength={64}
+                      placeholder="esp32_s3_phong_ngu"
                       className="min-h-[42px] w-full rounded-[10px] border border-[#1e2836] bg-[#090d12] px-3 font-mono text-[13px] text-white focus:border-[#f59e0b] focus:outline-none"
                     />
                   </div>
                   <div>
                     <label htmlFor="ai-server-url" className="mb-1 block text-xs font-semibold text-[#8b9bb0]">
-                      Địa chỉ AI / Xiaozhi Server
+                      Địa chỉ AI / Xiaozhi Server (tùy chọn)
                     </label>
                     <input
                       id="ai-server-url"
@@ -2133,96 +2147,31 @@ export default function App() {
                         setAiServerDraft(e.target.value);
                         setAiSavedNotice(false);
                       }}
-                      placeholder="http://IP_VPS/xiaozhi"
+                      maxLength={300}
+                      placeholder="https://xiaozhi.example.com"
                       className="min-h-[42px] w-full rounded-[10px] border border-[#1e2836] bg-[#090d12] px-3 font-mono text-[13px] text-white focus:border-[#f59e0b] focus:outline-none"
                     />
                   </div>
                   <div>
-                    <label htmlFor="ai-api-key" className="mb-1 block text-xs font-semibold text-[#8b9bb0]">
-                      API Key (chỉ lưu trên trình duyệt này)
+                    <label htmlFor="ai-vps-url" className="mb-1 block text-xs font-semibold text-[#8b9bb0]">
+                      Địa chỉ VPS cũ / Cầu nối Tuya (tùy chọn)
                     </label>
-                    <div className="relative">
-                      <input
-                        id="ai-api-key"
-                        type={showAiKey ? 'text' : 'password'}
-                        value={aiKeyDraft}
-                        onChange={(e) => {
-                          setAiKeyDraft(e.target.value);
-                          setAiSavedNotice(false);
-                        }}
-                        placeholder="Dán X-Api-Key nếu cần ghi chú cục bộ"
-                        className="min-h-[42px] w-full rounded-[10px] border border-[#1e2836] bg-[#090d12] pr-10 pl-3 font-mono text-[13px] text-white focus:border-[#f59e0b] focus:outline-none"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setShowAiKey((v) => !v)}
-                        aria-label={showAiKey ? 'Ẩn API Key' : 'Hiện API Key'}
-                        className="absolute top-1/2 right-2 -translate-y-1/2 rounded-md p-1.5 text-[#8b9bb0] hover:text-white"
-                      >
-                        {showAiKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className="space-y-2 pt-1">
-                    <span className="block text-xs font-semibold text-[#9fb0c3]">
-                      Endpoint cho Xiaozhi / AI Tool (sao chép nhanh)
-                    </span>
-                    {[
-                      {
-                        id: 'status',
-                        label: 'GET Trạng thái thiết bị & camera',
-                        url: `${(aiVpsDraft.trim() || 'http://172.18.0.1:8100').replace(/\/+$/, '')}/api/assistant/status`,
-                      },
-                      {
-                        id: 'set',
-                        label: 'POST Bật/tắt thiết bị',
-                        url: `${(aiVpsDraft.trim() || 'http://172.18.0.1:8100').replace(/\/+$/, '')}/api/assistant/devices/set`,
-                      },
-                      {
-                        id: 'hw',
-                        label: 'POST Gửi lệnh IR/RF ESP32-S3',
-                        url: `${(aiVpsDraft.trim() || 'http://172.18.0.1:8100').replace(/\/+$/, '')}/api/hardware/command`,
-                      },
-                    ].map((ep) => (
-                      <div
-                        key={ep.id}
-                        className="flex items-center justify-between gap-2 rounded-[10px] border border-[#1e2836] bg-[#090d12] px-3 py-2"
-                      >
-                        <div className="min-w-0">
-                          <p className="text-[11px] text-[#8b9bb0]">{ep.label}</p>
-                          <p className="truncate font-mono text-[12px] text-[#eef2f6]">{ep.url}</p>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            try {
-                              await navigator.clipboard.writeText(ep.url);
-                              setCopiedEndpoint(ep.id);
-                              window.setTimeout(() => setCopiedEndpoint(''), 1800);
-                            } catch {
-                              // ignore clipboard errors
-                            }
-                          }}
-                          className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg border border-[#232f3e] bg-[#151d28] px-2.5 text-[11px] font-semibold text-[#eef2f6] hover:border-[#f59e0b]/60"
-                        >
-                          {copiedEndpoint === ep.id ? (
-                            <>
-                              <Check className="h-3.5 w-3.5 text-[#34d399]" /> Đã chép
-                            </>
-                          ) : (
-                            <>
-                              <Copy className="h-3.5 w-3.5" /> Chép
-                            </>
-                          )}
-                        </button>
-                      </div>
-                    ))}
+                    <input
+                      id="ai-vps-url"
+                      value={aiVpsDraft}
+                      onChange={(e) => {
+                        setAiVpsDraft(e.target.value);
+                        setAiSavedNotice(false);
+                      }}
+                      maxLength={300}
+                      placeholder="Để trống nếu chạy độc lập bằng Firebase"
+                      className="min-h-[42px] w-full rounded-[10px] border border-[#1e2836] bg-[#090d12] px-3 font-mono text-[13px] text-white focus:border-[#f59e0b] focus:outline-none"
+                    />
                   </div>
 
                   {aiSavedNotice && (
                     <p className="rounded-[9px] border border-[#1d6e52] bg-[#0e2d24]/70 px-3 py-2 text-xs text-[#34d399]">
-                      Đã lưu cấu hình AI trên trình duyệt này.
+                      Đã lưu cấu hình lên Firebase.
                     </p>
                   )}
 
@@ -2247,6 +2196,12 @@ export default function App() {
           </div>
         </div>
       )}
+      <Esp32PairingModal
+        open={showPairModal}
+        onClose={() => setShowPairModal(false)}
+        uid={user.uid}
+        refreshToken={user.refreshToken}
+      />
     </div>
   );
 }

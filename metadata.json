@@ -2,5 +2,7 @@
   "name": "Quản Gia Nhà",
   "description": "Bảng điều khiển thiết bị thông minh tự host (Bước 1): mã nguồn Python stdlib, giao diện di động tiếng Việt, cấu hình systemd & Nginx cho Ubuntu 24.04.",
   "requestFramePermissions": [],
-  "majorCapabilities": []
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
 }

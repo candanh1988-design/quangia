@@ -1,19 +1,18 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:media_kit/media_kit.dart';
 import 'api_service.dart';
-import 'rtsp_view.dart';
+import 'ble_pairing_sheet.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
-  MediaKit.ensureInitialized();
   runApp(const QuanGiaApp());
 }
 
 const _appTitle = 'MÁY TÍNH MŨI NÉ SMART';
 
 class _RoomMeta {
+  final String docId;
   final String id;
   final String shortLabel;
   final String iconKey;
@@ -21,6 +20,7 @@ class _RoomMeta {
   final String imageKey;
 
   const _RoomMeta({
+    this.docId = '',
     required this.id,
     required this.shortLabel,
     required this.iconKey,
@@ -31,8 +31,11 @@ class _RoomMeta {
   IconData get icon => _roomIconFor(iconKey);
   Color get accent => Color(accentValue);
   String get imageAsset => _roomImageFor(imageKey);
+  String get accentHex =>
+      '#${(accentValue & 0xFFFFFF).toRadixString(16).padLeft(6, '0')}';
 
   Map<String, dynamic> toJson() => {
+        'docId': docId,
         'id': id,
         'shortLabel': shortLabel,
         'iconKey': iconKey,
@@ -41,12 +44,26 @@ class _RoomMeta {
       };
 
   factory _RoomMeta.fromJson(Map<String, dynamic> j) => _RoomMeta(
+        docId: (j['docId'] ?? '').toString(),
         id: (j['id'] ?? '').toString(),
         shortLabel: (j['shortLabel'] ?? j['id'] ?? '').toString(),
         iconKey: (j['iconKey'] ?? 'sofa').toString(),
         accentValue: j['accentValue'] is int ? j['accentValue'] as int : 0xFF38BDF8,
         imageKey: (j['imageKey'] ?? 'all').toString(),
       );
+
+  factory _RoomMeta.fromRemote(RemoteRoom r) {
+    final hex = r.accentHex.replaceFirst('#', '');
+    final parsed = int.tryParse(hex, radix: 16);
+    return _RoomMeta(
+      docId: r.docId,
+      id: r.name,
+      shortLabel: r.shortLabel,
+      iconKey: r.iconKey,
+      accentValue: parsed != null ? (0xFF000000 | parsed) : 0xFFF59E0B,
+      imageKey: r.imageKey,
+    );
+  }
 }
 
 IconData _roomIconFor(String key) {
@@ -162,8 +179,6 @@ const _kinds = <_KindMeta>[
   _KindMeta('switch', 'Ổ cắm / Công tắc', Icons.power_settings_new, Color(0xFF34D399)),
 ];
 
-const _cameraBrands = ['Yoosee', 'Tapo', 'Imou', 'Ezviz', 'Hikvision', 'Dahua', 'Khác'];
-
 class QuanGiaApp extends StatelessWidget {
   const QuanGiaApp({super.key});
 
@@ -196,16 +211,17 @@ class _HomeShellState extends State<HomeShell> {
   bool _booting = true;
   bool _loggedIn = false;
   bool _loading = false;
+  bool _seedingSample = false;
   bool _tuyaConnected = false;
+  String _loginMode = 'firebase';
   String? _error;
   String _lastUpdated = _formatClock(DateTime.now());
 
   String _selectedRoom = 'Tất cả';
-  String _activeCameraId = '';
   List<_RoomMeta> _customRooms = List<_RoomMeta>.from(_defaultEditableRooms);
   List<HomeDevice> _devices = [];
-  List<HomeCamera> _cameras = [];
 
+  final _fbTokenCtrl = TextEditingController();
   final _urlCtrl = TextEditingController();
   final _pwCtrl = TextEditingController();
 
@@ -217,6 +233,7 @@ class _HomeShellState extends State<HomeShell> {
 
   @override
   void dispose() {
+    _fbTokenCtrl.dispose();
     _urlCtrl.dispose();
     _pwCtrl.dispose();
     super.dispose();
@@ -229,21 +246,26 @@ class _HomeShellState extends State<HomeShell> {
 
   Future<void> _init() async {
     await _api.loadConfig();
-    final savedRooms = await _api.loadRoomsJson();
-    if (savedRooms != null && savedRooms.isNotEmpty) {
-      try {
-        final parsed = jsonDecode(savedRooms);
-        if (parsed is List && parsed.isNotEmpty) {
-          _customRooms = parsed
-              .whereType<Map>()
-              .map((e) => _RoomMeta.fromJson(Map<String, dynamic>.from(e)))
-              .where((r) => r.id.isNotEmpty)
-              .toList();
-        }
-      } catch (_) {}
+    _loginMode = _api.connectionMode;
+    if (!_api.isFirebaseMode) {
+      final savedRooms = await _api.loadRoomsJson();
+      if (savedRooms != null && savedRooms.isNotEmpty) {
+        try {
+          final parsed = jsonDecode(savedRooms);
+          if (parsed is List && parsed.isNotEmpty) {
+            _customRooms = parsed
+                .whereType<Map>()
+                .map((e) => _RoomMeta.fromJson(Map<String, dynamic>.from(e)))
+                .where((r) => r.id.isNotEmpty)
+                .toList();
+          }
+        } catch (_) {}
+      }
+    } else {
+      _customRooms = [];
     }
     _urlCtrl.text = _api.baseUrl;
-    if (_api.baseUrl.isNotEmpty && _api.sessionCookie.isNotEmpty) {
+    if (_api.hasSavedSession) {
       await _refresh(silent: true);
     }
     if (mounted) setState(() => _booting = false);
@@ -260,11 +282,18 @@ class _HomeShellState extends State<HomeShell> {
   Future<void> _refresh({bool silent = false}) async {
     if (!silent) setState(() => _loading = true);
     try {
-      final (devs, cams, tuya) = await _api.fetchState();
+      final (devs, tuya) = await _api.fetchState();
+      List<_RoomMeta>? nextRooms;
+      if (_api.isFirebaseMode) {
+        final remoteRooms = await _api.fetchRoomsFirebase();
+        nextRooms = remoteRooms.map(_RoomMeta.fromRemote).toList();
+      }
       if (!mounted) return;
       setState(() {
         _devices = devs;
-        _cameras = cams;
+        if (nextRooms != null) {
+          _customRooms = nextRooms;
+        }
         _tuyaConnected = tuya;
         _loggedIn = true;
         _error = null;
@@ -282,12 +311,32 @@ class _HomeShellState extends State<HomeShell> {
     }
   }
 
+  Future<void> _seedSampleHome() async {
+    if (_seedingSample) return;
+    setState(() => _seedingSample = true);
+    try {
+      await _api.seedSampleHomeFirebase();
+      await _refresh(silent: true);
+      _showSnack('Đã khởi tạo phòng và thiết bị mẫu.');
+    } catch (e) {
+      _showSnack(e.toString().replaceFirst('Exception: ', ''));
+    } finally {
+      if (mounted) setState(() => _seedingSample = false);
+    }
+  }
+
   Future<void> _doLogin() async {
     setState(() {
       _loading = true;
       _error = null;
     });
     try {
+      if (_loginMode == 'firebase') {
+        await _api.loginWithFirebaseToken(_fbTokenCtrl.text);
+        _fbTokenCtrl.clear();
+        await _refresh();
+        return;
+      }
       await _api.saveBaseUrl(_urlCtrl.text);
       final ok = await _api.login(_pwCtrl.text);
       if (!ok) {
@@ -325,18 +374,6 @@ class _HomeShellState extends State<HomeShell> {
         ));
       }
     }
-    for (final c in _cameras) {
-      if (c.room.isNotEmpty && !known.contains(c.room)) {
-        known.add(c.room);
-        list.add(_RoomMeta(
-          id: c.room,
-          shortLabel: c.room,
-          iconKey: 'sun',
-          accentValue: 0xFF38BDF8,
-          imageKey: 'all',
-        ));
-      }
-    }
     return list;
   }
 
@@ -350,10 +387,6 @@ class _HomeShellState extends State<HomeShell> {
   List<HomeDevice> get _visibleDevices => _selectedRoom == 'Tất cả'
       ? _devices
       : _devices.where((d) => d.room == _selectedRoom).toList();
-
-  List<HomeCamera> get _roomCameras => _selectedRoom == 'Tất cả'
-      ? _cameras
-      : _cameras.where((c) => c.room == _selectedRoom).toList();
 
   Future<void> _toggleDevice(HomeDevice d) async {
     final next = !d.isOn;
@@ -372,6 +405,19 @@ class _HomeShellState extends State<HomeShell> {
         content: Text(msg),
         backgroundColor: const Color(0xFF16202C),
         behavior: SnackBarBehavior.floating,
+      ),
+    );
+  }
+
+  Future<void> _openBlePairingSheet() async {
+    await showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: const Color(0xFF10161E),
+      builder: (_) => BlePairingSheet(
+        pairBundle: _api.pairBundle,
+        uid: _api.firebaseUid,
+        isFirebaseMode: _api.isFirebaseMode,
       ),
     );
   }
@@ -650,195 +696,6 @@ class _HomeShellState extends State<HomeShell> {
     }
   }
 
-  Future<void> _openCamerasSheet() async {
-    await showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: const Color(0xFF10161E),
-      builder: (ctx) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  const Text('Camera theo khu vực',
-                      style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
-                  TextButton.icon(
-                    onPressed: () async {
-                      Navigator.pop(ctx);
-                      await _openAddCameraDialog();
-                    },
-                    icon: const Icon(Icons.add, size: 18),
-                    label: const Text('Thêm'),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              if (_cameras.isEmpty)
-                const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 20),
-                  child: Text('Chưa có camera nào.', textAlign: TextAlign.center),
-                )
-              else
-                ..._cameras.map((cam) => ListTile(
-                      contentPadding: EdgeInsets.zero,
-                      leading: Icon(
-                        Icons.videocam,
-                        color: cam.online ? const Color(0xFF34D399) : const Color(0xFF64748B),
-                      ),
-                      title: Text(cam.name),
-                      subtitle: Text('${cam.room} · ${cam.brand} · ${cam.id}'),
-                      trailing: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          IconButton(
-                            tooltip: 'Cài link RTSP trên máy',
-                            icon: const Icon(Icons.edit, size: 19),
-                            onPressed: () => _configureRtsp(cam),
-                          ),
-                          IconButton(
-                            tooltip: 'Xóa',
-                            icon: const Icon(Icons.delete_outline, color: Color(0xFFF87171), size: 19),
-                            onPressed: () async {
-                              await _api.deleteCamera(cam.id);
-                              if (ctx.mounted) Navigator.pop(ctx);
-                              await _refresh();
-                            },
-                          ),
-                        ],
-                      ),
-                      onTap: () => _openRtspPlayer(cam),
-                    )),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Future<void> _openAddCameraDialog() async {
-    final nameCtrl = TextEditingController();
-    String room = _selectedRoom == 'Tất cả' ? 'Sân vườn' : _selectedRoom;
-    String brand = 'Yoosee';
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setLocal) => AlertDialog(
-          backgroundColor: const Color(0xFF111720),
-          title: const Text('Thêm camera'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: nameCtrl,
-                decoration: const InputDecoration(labelText: 'Tên camera'),
-              ),
-              const SizedBox(height: 12),
-              DropdownButtonFormField<String>(
-                initialValue: _customRooms.any((r) => r.id == room)
-                    ? room
-                    : (_customRooms.isNotEmpty ? _customRooms.first.id : 'Khác'),
-                decoration: const InputDecoration(labelText: 'Khu vực'),
-                items: (_customRooms.isNotEmpty
-                        ? _customRooms.map((r) => r.id).toList()
-                        : ['Khác'])
-                    .map((id) => DropdownMenuItem(value: id, child: Text(id)))
-                    .toList(),
-                onChanged: (v) => setLocal(() => room = v ?? room),
-              ),
-              const SizedBox(height: 12),
-              DropdownButtonFormField<String>(
-                initialValue: brand,
-                decoration: const InputDecoration(labelText: 'Hãng'),
-                items: _cameraBrands
-                    .map((b) => DropdownMenuItem(value: b, child: Text(b)))
-                    .toList(),
-                onChanged: (v) => setLocal(() => brand = v ?? brand),
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Hủy')),
-            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Lưu')),
-          ],
-        ),
-      ),
-    );
-    if (ok == true && nameCtrl.text.trim().isNotEmpty) {
-      try {
-        await _api.addCamera(nameCtrl.text.trim(), room, brand);
-        await _refresh();
-      } catch (e) {
-        _showSnack(e.toString().replaceFirst('Exception: ', ''));
-      }
-    }
-  }
-
-  Future<void> _configureRtsp(HomeCamera cam) async {
-    final (savedUrl, savedProto) = await _api.loadRtspConfig(cam.id);
-    final urlCtrl = TextEditingController(text: savedUrl);
-    String proto = savedProto;
-    if (!mounted) return;
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setLocal) => AlertDialog(
-          backgroundColor: const Color(0xFF111720),
-          title: Text('RTSP · ${cam.name}'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              TextField(
-                controller: urlCtrl,
-                decoration: const InputDecoration(
-                  labelText: 'Link RTSP (lưu riêng trên máy)',
-                  hintText: 'rtsp://USER:PASS@IP:554/onvif2',
-                ),
-              ),
-              const SizedBox(height: 12),
-              DropdownButtonFormField<String>(
-                initialValue: proto,
-                decoration: const InputDecoration(labelText: 'Giao thức'),
-                items: const [
-                  DropdownMenuItem(value: 'udp', child: Text('UDP (khuyên dùng cho Yoosee)')),
-                  DropdownMenuItem(value: 'tcp', child: Text('TCP (Tapo / Imou / Hikvision)')),
-                ],
-                onChanged: (v) => setLocal(() => proto = v ?? 'udp'),
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Hủy')),
-            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Lưu')),
-          ],
-        ),
-      ),
-    );
-    if (ok == true) {
-      await _api.saveRtspConfig(cam.id, urlCtrl.text, proto);
-      _showSnack('Đã lưu link RTSP trên điện thoại.');
-    }
-  }
-
-  Future<void> _openRtspPlayer(HomeCamera cam) async {
-    final (url, proto) = await _api.loadRtspConfig(cam.id);
-    if (url.isEmpty) {
-      await _configureRtsp(cam);
-      return;
-    }
-    if (!mounted) return;
-    await Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) => RtspLiveView(title: cam.name, rtspUrl: url, transport: proto),
-      ),
-    );
-  }
-
   Future<void> _openRoomEditorDialog({_RoomMeta? existing}) async {
     final nameCtrl = TextEditingController(text: existing?.id ?? '');
     final shortCtrl = TextEditingController(text: existing?.shortLabel ?? '');
@@ -1043,6 +900,7 @@ class _HomeShellState extends State<HomeShell> {
                 Navigator.pop(
                   ctx,
                   _RoomMeta(
+                    docId: existing?.docId ?? '',
                     id: clean,
                     shortLabel: shortLabel,
                     iconKey: iconKey,
@@ -1059,6 +917,34 @@ class _HomeShellState extends State<HomeShell> {
     );
 
     if (result == null) return;
+
+    if (_api.isFirebaseMode) {
+      try {
+        final affectedIds = existing != null && existing.id != result.id
+            ? _devices.where((d) => d.room == existing.id).map((d) => d.id).toList()
+            : <String>[];
+        await _api.saveRoomFirebase(
+          docId: existing?.docId,
+          name: result.id,
+          shortLabel: result.shortLabel,
+          iconKey: result.iconKey,
+          accentHex: result.accentHex,
+          imageKey: result.imageKey,
+          order: _customRooms.length,
+          renamedDeviceIds: affectedIds,
+        );
+        if (existing != null && _selectedRoom == existing.id) {
+          _selectedRoom = result.id;
+        }
+        await _refresh(silent: true);
+        _showSnack(existing == null
+            ? 'Đã thêm khu vực "${result.id}".'
+            : 'Đã cập nhật khu vực "${result.id}".');
+      } catch (e) {
+        _showSnack(e.toString().replaceFirst('Exception: ', ''));
+      }
+      return;
+    }
 
     if (existing != null) {
       setState(() {
@@ -1087,15 +973,14 @@ class _HomeShellState extends State<HomeShell> {
 
   Future<void> _deleteCustomRoom(_RoomMeta room) async {
     final devCount = _devices.where((d) => d.room == room.id).length;
-    final camCount = _cameras.where((c) => c.room == room.id).length;
     final confirm = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: const Color(0xFF111720),
         title: const Text('Xóa khu vực?'),
         content: Text(
-          devCount > 0 || camCount > 0
-              ? 'Xóa "${room.id}"? ($devCount thiết bị, $camCount camera sẽ chuyển sang khu vực còn lại.)'
+          devCount > 0
+              ? 'Xóa "${room.id}"? ($devCount thiết bị sẽ chuyển sang khu vực còn lại.)'
               : 'Bạn có chắc muốn xóa khu vực "${room.id}"?',
         ),
         actions: [
@@ -1111,6 +996,27 @@ class _HomeShellState extends State<HomeShell> {
     if (confirm != true) return;
     final remaining = _customRooms.where((r) => r.id != room.id).toList();
     final fallbackRoom = remaining.isNotEmpty ? remaining.first.id : 'Khác';
+
+    if (_api.isFirebaseMode) {
+      try {
+        final affectedIds = _devices
+            .where((d) => d.room == room.id)
+            .map((d) => d.id)
+            .toList();
+        await _api.deleteRoomFirebase(
+          docId: room.docId,
+          fallbackRoom: fallbackRoom,
+          affectedDeviceIds: affectedIds,
+        );
+        if (_selectedRoom == room.id) _selectedRoom = 'Tất cả';
+        await _refresh(silent: true);
+        _showSnack('Đã xóa khu vực "${room.id}".');
+      } catch (e) {
+        _showSnack(e.toString().replaceFirst('Exception: ', ''));
+      }
+      return;
+    }
+
     setState(() {
       _customRooms = remaining;
       if (_selectedRoom == room.id) _selectedRoom = 'Tất cả';
@@ -1130,6 +1036,7 @@ class _HomeShellState extends State<HomeShell> {
     final vpsCtrl = TextEditingController(text: _api.baseUrl);
     final aiUrlCtrl = TextEditingController(text: _api.aiServerUrl);
     final apiKeyCtrl = TextEditingController(text: _api.assistantApiKey);
+    final nodeCtrl = TextEditingController(text: _api.nodeId);
     bool hideKey = true;
     String testStatus = '';
     bool testing = false;
@@ -1313,13 +1220,25 @@ class _HomeShellState extends State<HomeShell> {
                         children: [
                           tabChip('general', 'Chung'),
                           tabChip('rooms', 'Khu vực'),
-                          tabChip('ai', 'AI & API'),
+                          tabChip('ai', 'Firebase & AI'),
                         ],
                       ),
                     ),
                     const SizedBox(height: 14),
 
                     if (tab == 'general') ...[
+                      actionTile(
+                        icon: Icons.bluetooth_searching,
+                        accent: const Color(0xFF38BDF8),
+                        title: 'Ghép đôi ESP32 tự động',
+                        subtitle: 'Quét Bluetooth BLE hoặc WiFi MTMN-SMART-SETUP',
+                        badge: 'Tuya Mode',
+                        badgeColor: const Color(0xFF38BDF8),
+                        onTap: () {
+                          Navigator.pop(ctx);
+                          _openBlePairingSheet();
+                        },
+                      ),
                       actionTile(
                         icon: Icons.add,
                         accent: const Color(0xFFF59E0B),
@@ -1330,25 +1249,38 @@ class _HomeShellState extends State<HomeShell> {
                           _openAddDeviceDialog();
                         },
                       ),
-                      actionTile(
-                        icon: Icons.videocam_outlined,
-                        accent: const Color(0xFF38BDF8),
-                        title: 'Camera',
-                        subtitle: 'Xem trực tiếp và thêm/sửa camera',
-                        badge: '${_cameras.length} cam',
-                        badgeColor: const Color(0xFF38BDF8),
-                        onTap: () {
-                          Navigator.pop(ctx);
-                          _openCamerasSheet();
-                        },
-                      ),
+                      if (_api.isFirebaseMode &&
+                          _customRooms.isEmpty &&
+                          _devices.isEmpty)
+                        actionTile(
+                          icon: Icons.auto_awesome,
+                          accent: const Color(0xFFF59E0B),
+                          title: 'Khởi tạo dữ liệu mẫu',
+                          subtitle: 'Tạo nhanh 5 phòng và 2 công tắc mẫu',
+                          onTap: () async {
+                            Navigator.pop(ctx);
+                            await _seedSampleHome();
+                          },
+                        ),
                       actionTile(
                         icon: Icons.cloud_outlined,
-                        accent: _tuyaConnected ? const Color(0xFF34D399) : const Color(0xFF94A3B8),
-                        title: 'Trạng thái Tuya',
-                        subtitle: 'Chạm để đồng bộ lại thiết bị từ VPS',
-                        badge: _tuyaConnected ? 'Đã nối' : 'Chưa nối',
-                        badgeColor: _tuyaConnected ? const Color(0xFF34D399) : const Color(0xFF94A3B8),
+                        accent: _api.isFirebaseMode || _tuyaConnected
+                            ? const Color(0xFF34D399)
+                            : const Color(0xFF94A3B8),
+                        title: _api.isFirebaseMode
+                            ? 'Đã kết nối Firebase'
+                            : 'Trạng thái Tuya',
+                        subtitle: _api.isFirebaseMode
+                            ? (_api.firebaseEmail.isNotEmpty
+                                ? _api.firebaseEmail
+                                : 'Đồng bộ Cloud Firestore')
+                            : 'Chạm để đồng bộ lại thiết bị từ VPS',
+                        badge: _api.isFirebaseMode
+                            ? 'Trực tuyến'
+                            : (_tuyaConnected ? 'Đã nối' : 'Chưa nối'),
+                        badgeColor: (_api.isFirebaseMode || _tuyaConnected)
+                            ? const Color(0xFF34D399)
+                            : const Color(0xFF94A3B8),
                         onTap: () async {
                           await _refresh();
                           if (ctx.mounted) setLocal(() {});
@@ -1410,7 +1342,6 @@ class _HomeShellState extends State<HomeShell> {
                       else
                         ..._customRooms.map((r) {
                           final devCount = _devices.where((d) => d.room == r.id).length;
-                          final camCount = _cameras.where((c) => c.room == r.id).length;
                           return Container(
                             margin: const EdgeInsets.only(bottom: 8),
                             padding: const EdgeInsets.all(8),
@@ -1453,7 +1384,7 @@ class _HomeShellState extends State<HomeShell> {
                                         style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
                                       ),
                                       Text(
-                                        'Nhãn: ${r.shortLabel} · $devCount thiết bị · $camCount cam',
+                                        'Nhãn: ${r.shortLabel} · $devCount thiết bị',
                                         maxLines: 1,
                                         overflow: TextOverflow.ellipsis,
                                         style: const TextStyle(fontSize: 11, color: Color(0xFF8B9BB0)),
@@ -1484,106 +1415,215 @@ class _HomeShellState extends State<HomeShell> {
                     ],
 
                     if (tab == 'ai') ...[
-                      const Text(
-                        'Cả APK và AI (Xiaozhi) đều kết nối qua VPS trung tâm. X-Api-Key chỉ lưu trên máy bạn.',
-                        style: TextStyle(fontSize: 12, color: Color(0xFF8B9BB0)),
-                      ),
-                      const SizedBox(height: 12),
-                      TextField(
-                        controller: vpsCtrl,
-                        keyboardType: TextInputType.url,
-                        decoration: const InputDecoration(
-                          labelText: 'Địa chỉ VPS',
-                          hintText: 'http://IP_VPS/home',
-                          border: OutlineInputBorder(),
+                      if (_api.isFirebaseMode) ...[
+                        const Text(
+                          'Ứng dụng đang đồng bộ trực tiếp qua Firebase Cloud Firestore (không cần VPS).',
+                          style: TextStyle(fontSize: 12, color: Color(0xFF8B9BB0)),
                         ),
-                        onChanged: (_) => setLocal(() {}),
-                      ),
-                      const SizedBox(height: 10),
-                      TextField(
-                        controller: aiUrlCtrl,
-                        keyboardType: TextInputType.url,
-                        decoration: const InputDecoration(
-                          labelText: 'Địa chỉ AI / Xiaozhi Server (tùy chọn)',
-                          hintText: 'http://IP_VPS/xiaozhi',
-                          border: OutlineInputBorder(),
+                        const SizedBox(height: 8),
+                        FilledButton.icon(
+                          style: FilledButton.styleFrom(
+                            backgroundColor: const Color(0xFF0C2236),
+                            foregroundColor: const Color(0xFF7DD3FC),
+                          ),
+                          onPressed: () {
+                            Navigator.pop(ctx);
+                            _openBlePairingSheet();
+                          },
+                          icon: const Icon(Icons.bluetooth_searching, size: 17),
+                          label: const Text('Mở trình ghép đôi ESP32 tự động', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5)),
                         ),
-                      ),
-                      const SizedBox(height: 10),
-                      TextField(
-                        controller: apiKeyCtrl,
-                        obscureText: hideKey,
-                        decoration: InputDecoration(
-                          labelText: 'API Key (X-Api-Key từ CREDENTIALS.txt)',
-                          border: const OutlineInputBorder(),
-                          suffixIcon: IconButton(
-                            icon: Icon(hideKey ? Icons.visibility : Icons.visibility_off, size: 18),
-                            onPressed: () => setLocal(() => hideKey = !hideKey),
+                        const SizedBox(height: 8),
+                        endpointTile('User UID (dùng cho ESP32 / Android)', _api.firebaseUid),
+                        endpointTile('Firestore REST Endpoint (devices)', _api.firestoreDevicesEndpoint),
+                        const SizedBox(height: 12),
+                        TextField(
+                          controller: nodeCtrl,
+                          decoration: const InputDecoration(
+                            labelText: 'Mã bo mạch ESP32 (NODE_ID)',
+                            hintText: 'esp32_s3_phong_ngu',
+                            border: OutlineInputBorder(),
                           ),
                         ),
-                      ),
-                      const SizedBox(height: 12),
-                      const Text(
-                        'Endpoint để dán vào Xiaozhi / AI Tool (kèm header X-Api-Key):',
-                        style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: Color(0xFF9FB0C3)),
-                      ),
-                      endpointTile('GET Trạng thái thiết bị & camera', statusUrl),
-                      endpointTile('POST Bật/tắt thiết bị', setUrl),
-                      endpointTile('POST Gửi lệnh IR/RF ESP32-S3', hwUrl),
-                      if (testStatus.isNotEmpty) ...[
                         const SizedBox(height: 10),
-                        Text(
-                          testStatus,
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: testStatus.startsWith('OK')
-                                ? const Color(0xFF34D399)
-                                : const Color(0xFFFCA5A5),
+                        TextField(
+                          controller: aiUrlCtrl,
+                          keyboardType: TextInputType.url,
+                          decoration: const InputDecoration(
+                            labelText: 'Địa chỉ AI / Xiaozhi Server (tùy chọn)',
+                            hintText: 'https://xiaozhi.example.com',
+                            border: OutlineInputBorder(),
                           ),
                         ),
-                      ],
-                      const SizedBox(height: 14),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: OutlinedButton(
-                              onPressed: testing
-                                  ? null
-                                  : () async {
-                                      setLocal(() {
-                                        testing = true;
-                                        testStatus = 'Đang kiểm tra...';
-                                      });
-                                      await _api.saveBaseUrl(vpsCtrl.text);
-                                      await _api.saveAiConfig(aiUrlCtrl.text, apiKeyCtrl.text);
-                                      final msg = await _api.testAssistantApi().catchError((e) => 'Lỗi: $e');
-                                      setLocal(() {
-                                        testing = false;
-                                        testStatus = msg;
-                                      });
-                                    },
-                              child: Text(testing ? 'Đang thử...' : 'Test API AI'),
-                            ),
+                        const SizedBox(height: 10),
+                        TextField(
+                          controller: vpsCtrl,
+                          keyboardType: TextInputType.url,
+                          decoration: const InputDecoration(
+                            labelText: 'Địa chỉ VPS cũ / Cầu nối Tuya (tùy chọn)',
+                            hintText: 'Để trống nếu chạy độc lập bằng Firebase',
+                            border: OutlineInputBorder(),
                           ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: FilledButton(
-                              style: FilledButton.styleFrom(
-                                backgroundColor: const Color(0xFFF59E0B),
-                                foregroundColor: const Color(0xFF090D12),
-                              ),
-                              onPressed: () async {
-                                await _api.saveBaseUrl(vpsCtrl.text);
-                                await _api.saveAiConfig(aiUrlCtrl.text, apiKeyCtrl.text);
-                                _urlCtrl.text = _api.baseUrl;
-                                if (ctx.mounted) Navigator.pop(ctx);
-                                _showSnack('Đã lưu cấu hình VPS & API AI.');
-                              },
-                              child: const Text('Lưu cấu hình', style: TextStyle(fontWeight: FontWeight.w700)),
+                        ),
+                        if (testStatus.isNotEmpty) ...[
+                          const SizedBox(height: 10),
+                          Text(
+                            testStatus,
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: testStatus.startsWith('OK')
+                                  ? const Color(0xFF34D399)
+                                  : const Color(0xFFFCA5A5),
                             ),
                           ),
                         ],
-                      ),
+                        const SizedBox(height: 14),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: OutlinedButton(
+                                onPressed: testing
+                                    ? null
+                                    : () async {
+                                        setLocal(() {
+                                          testing = true;
+                                          testStatus = 'Đang kiểm tra...';
+                                        });
+                                        final msg = await _api
+                                            .testAssistantApi()
+                                            .catchError((e) => 'Lỗi: $e');
+                                        setLocal(() {
+                                          testing = false;
+                                          testStatus = msg;
+                                        });
+                                      },
+                                child: Text(testing ? 'Đang thử...' : 'Kiểm tra Firebase'),
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: FilledButton(
+                                style: FilledButton.styleFrom(
+                                  backgroundColor: const Color(0xFFF59E0B),
+                                  foregroundColor: const Color(0xFF090D12),
+                                ),
+                                onPressed: () async {
+                                  await _api.saveSystemSettingsFirebase(
+                                    nodeIdDraft: nodeCtrl.text,
+                                    aiUrlDraft: aiUrlCtrl.text,
+                                    vpsUrlDraft: vpsCtrl.text,
+                                  );
+                                  if (ctx.mounted) Navigator.pop(ctx);
+                                  _showSnack('Đã lưu cấu hình lên Firebase.');
+                                },
+                                child: const Text('Lưu cấu hình',
+                                    style: TextStyle(fontWeight: FontWeight.w700)),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ] else ...[
+                        const Text(
+                          'Chế độ VPS cũ: cả APK và AI (Xiaozhi) kết nối qua VPS trung tâm.',
+                          style: TextStyle(fontSize: 12, color: Color(0xFF8B9BB0)),
+                        ),
+                        const SizedBox(height: 12),
+                        TextField(
+                          controller: vpsCtrl,
+                          keyboardType: TextInputType.url,
+                          decoration: const InputDecoration(
+                            labelText: 'Địa chỉ VPS',
+                            hintText: 'http://IP_VPS/home',
+                            border: OutlineInputBorder(),
+                          ),
+                          onChanged: (_) => setLocal(() {}),
+                        ),
+                        const SizedBox(height: 10),
+                        TextField(
+                          controller: aiUrlCtrl,
+                          keyboardType: TextInputType.url,
+                          decoration: const InputDecoration(
+                            labelText: 'Địa chỉ AI / Xiaozhi Server (tùy chọn)',
+                            hintText: 'http://IP_VPS/xiaozhi',
+                            border: OutlineInputBorder(),
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        TextField(
+                          controller: apiKeyCtrl,
+                          obscureText: hideKey,
+                          decoration: InputDecoration(
+                            labelText: 'API Key (X-Api-Key từ CREDENTIALS.txt)',
+                            border: const OutlineInputBorder(),
+                            suffixIcon: IconButton(
+                              icon: Icon(hideKey ? Icons.visibility : Icons.visibility_off, size: 18),
+                              onPressed: () => setLocal(() => hideKey = !hideKey),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        const Text(
+                          'Endpoint để dán vào Xiaozhi / AI Tool (kèm header X-Api-Key):',
+                          style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: Color(0xFF9FB0C3)),
+                        ),
+                        endpointTile('GET Trạng thái thiết bị', statusUrl),
+                        endpointTile('POST Bật/tắt thiết bị', setUrl),
+                        endpointTile('POST Gửi lệnh IR/RF ESP32-S3', hwUrl),
+                        if (testStatus.isNotEmpty) ...[
+                          const SizedBox(height: 10),
+                          Text(
+                            testStatus,
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: testStatus.startsWith('OK')
+                                  ? const Color(0xFF34D399)
+                                  : const Color(0xFFFCA5A5),
+                            ),
+                          ),
+                        ],
+                        const SizedBox(height: 14),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: OutlinedButton(
+                                onPressed: testing
+                                    ? null
+                                    : () async {
+                                        setLocal(() {
+                                          testing = true;
+                                          testStatus = 'Đang kiểm tra...';
+                                        });
+                                        await _api.saveBaseUrl(vpsCtrl.text);
+                                        await _api.saveAiConfig(aiUrlCtrl.text, apiKeyCtrl.text);
+                                        final msg = await _api.testAssistantApi().catchError((e) => 'Lỗi: $e');
+                                        setLocal(() {
+                                          testing = false;
+                                          testStatus = msg;
+                                        });
+                                      },
+                                child: Text(testing ? 'Đang thử...' : 'Test API AI'),
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: FilledButton(
+                                style: FilledButton.styleFrom(
+                                  backgroundColor: const Color(0xFFF59E0B),
+                                  foregroundColor: const Color(0xFF090D12),
+                                ),
+                                onPressed: () async {
+                                  await _api.saveBaseUrl(vpsCtrl.text);
+                                  await _api.saveAiConfig(aiUrlCtrl.text, apiKeyCtrl.text);
+                                  _urlCtrl.text = _api.baseUrl;
+                                  if (ctx.mounted) Navigator.pop(ctx);
+                                  _showSnack('Đã lưu cấu hình VPS & API AI.');
+                                },
+                                child: const Text('Lưu cấu hình', style: TextStyle(fontWeight: FontWeight.w700)),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
                     ],
                   ],
                 ),
@@ -1778,7 +1818,7 @@ class _HomeShellState extends State<HomeShell> {
                                   ),
                                   SizedBox(height: 2),
                                   Text(
-                                    'Đăng nhập để điều khiển thiết bị',
+                                    'Điều khiển qua Firebase hoặc VPS riêng',
                                     style: TextStyle(color: Color(0xFF8B9BB0), fontSize: 12),
                                   ),
                                 ],
@@ -1786,29 +1826,119 @@ class _HomeShellState extends State<HomeShell> {
                             ),
                           ],
                         ),
-                        const SizedBox(height: 18),
-                        TextField(
-                          controller: _urlCtrl,
-                          keyboardType: TextInputType.url,
-                          decoration: InputDecoration(
-                            labelText: 'Địa chỉ VPS',
-                            hintText: 'http://IP_VPS/home',
-                            filled: true,
-                            fillColor: const Color(0xFF090D12),
-                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(11)),
+                        const SizedBox(height: 16),
+                        Container(
+                          padding: const EdgeInsets.all(4),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF090D12),
+                            borderRadius: BorderRadius.circular(11),
+                            border: Border.all(color: const Color(0xFF1E2836)),
+                          ),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: InkWell(
+                                  onTap: () => setState(() {
+                                    _loginMode = 'firebase';
+                                    _error = null;
+                                  }),
+                                  borderRadius: BorderRadius.circular(8),
+                                  child: Container(
+                                    height: 34,
+                                    alignment: Alignment.center,
+                                    decoration: BoxDecoration(
+                                      color: _loginMode == 'firebase'
+                                          ? const Color(0xFFF59E0B)
+                                          : Colors.transparent,
+                                      borderRadius: BorderRadius.circular(8),
+                                    ),
+                                    child: Text(
+                                      'Firebase (Không VPS)',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w700,
+                                        color: _loginMode == 'firebase'
+                                            ? const Color(0xFF090D12)
+                                            : const Color(0xFF8B9BB0),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              Expanded(
+                                child: InkWell(
+                                  onTap: () => setState(() {
+                                    _loginMode = 'vps';
+                                    _error = null;
+                                  }),
+                                  borderRadius: BorderRadius.circular(8),
+                                  child: Container(
+                                    height: 34,
+                                    alignment: Alignment.center,
+                                    decoration: BoxDecoration(
+                                      color: _loginMode == 'vps'
+                                          ? const Color(0xFFF59E0B)
+                                          : Colors.transparent,
+                                      borderRadius: BorderRadius.circular(8),
+                                    ),
+                                    child: Text(
+                                      'VPS riêng',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w700,
+                                        color: _loginMode == 'vps'
+                                            ? const Color(0xFF090D12)
+                                            : const Color(0xFF8B9BB0),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
                           ),
                         ),
-                        const SizedBox(height: 12),
-                        TextField(
-                          controller: _pwCtrl,
-                          obscureText: true,
-                          decoration: InputDecoration(
-                            labelText: 'Mật khẩu',
-                            filled: true,
-                            fillColor: const Color(0xFF090D12),
-                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(11)),
+                        const SizedBox(height: 14),
+                        if (_loginMode == 'firebase') ...[
+                          const Text(
+                            'Mở bản Web → Cấu hình → Firebase & AI → bấm Chép ở dòng "Token kết nối" rồi dán vào đây.',
+                            style: TextStyle(color: Color(0xFF9FB0C3), fontSize: 12, height: 1.4),
                           ),
-                        ),
+                          const SizedBox(height: 12),
+                          TextField(
+                            controller: _fbTokenCtrl,
+                            obscureText: true,
+                            decoration: InputDecoration(
+                              labelText: 'Token kết nối Firebase',
+                              hintText: 'Dán token từ bản Web',
+                              filled: true,
+                              fillColor: const Color(0xFF090D12),
+                              border: OutlineInputBorder(borderRadius: BorderRadius.circular(11)),
+                            ),
+                          ),
+                        ] else ...[
+                          TextField(
+                            controller: _urlCtrl,
+                            keyboardType: TextInputType.url,
+                            decoration: InputDecoration(
+                              labelText: 'Địa chỉ VPS',
+                              hintText: 'http://IP_VPS/home',
+                              filled: true,
+                              fillColor: const Color(0xFF090D12),
+                              border: OutlineInputBorder(borderRadius: BorderRadius.circular(11)),
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                          TextField(
+                            controller: _pwCtrl,
+                            obscureText: true,
+                            decoration: InputDecoration(
+                              labelText: 'Mật khẩu',
+                              filled: true,
+                              fillColor: const Color(0xFF090D12),
+                              border: OutlineInputBorder(borderRadius: BorderRadius.circular(11)),
+                            ),
+                          ),
+                        ],
                         if (_error != null) ...[
                           const SizedBox(height: 12),
                           Text(_error!, style: const TextStyle(color: Color(0xFFFCA5A5), fontSize: 12.5)),
@@ -1823,7 +1953,11 @@ class _HomeShellState extends State<HomeShell> {
                           ),
                           onPressed: _loading ? null : _doLogin,
                           child: Text(
-                            _loading ? 'Đang đăng nhập...' : 'Đăng nhập',
+                            _loading
+                                ? 'Đang đăng nhập...'
+                                : (_loginMode == 'firebase'
+                                    ? 'Kết nối Firebase'
+                                    : 'Đăng nhập VPS'),
                             style: const TextStyle(fontWeight: FontWeight.w800),
                           ),
                         ),
@@ -1841,7 +1975,6 @@ class _HomeShellState extends State<HomeShell> {
     final rooms = _rooms;
     final activeRoom = _activeRoom;
     final visible = _visibleDevices;
-    final roomCams = _roomCameras;
     final onCount = visible.where((d) => d.isOn).length;
 
     return Scaffold(
@@ -1912,6 +2045,12 @@ class _HomeShellState extends State<HomeShell> {
                       ),
                       const SizedBox(width: 8),
                       _headerIconButton(
+                        icon: Icons.bluetooth_searching,
+                        tooltip: 'Ghép đôi ESP32',
+                        onTap: _openBlePairingSheet,
+                      ),
+                      const SizedBox(width: 6),
+                      _headerIconButton(
                         icon: Icons.settings_outlined,
                         tooltip: 'Cấu hình hệ thống',
                         onTap: () => _openSettingsSheet(),
@@ -1922,7 +2061,14 @@ class _HomeShellState extends State<HomeShell> {
                         tooltip: 'Đăng xuất',
                         onTap: () async {
                           await _api.logout();
-                          setState(() => _loggedIn = false);
+                          setState(() {
+                            _loggedIn = false;
+                            _devices = [];
+                            _customRooms = _api.isFirebaseMode
+                                ? []
+                                : List<_RoomMeta>.from(_defaultEditableRooms);
+                            _selectedRoom = 'Tất cả';
+                          });
                         },
                       ),
                     ],
@@ -2201,11 +2347,51 @@ class _HomeShellState extends State<HomeShell> {
                                     borderRadius: BorderRadius.circular(12),
                                     border: Border.all(color: Colors.white.withValues(alpha: 0.16)),
                                   ),
-                                  child: Text(
-                                    'Chưa có thiết bị nào trong $_selectedRoom. Bấm + Thêm để tạo mới.',
-                                    textAlign: TextAlign.center,
-                                    style: TextStyle(fontSize: 12, color: Colors.white.withValues(alpha: 0.82)),
-                                  ),
+                                  child: (_api.isFirebaseMode &&
+                                          _customRooms.isEmpty &&
+                                          _devices.isEmpty)
+                                      ? Column(
+                                          children: [
+                                            Text(
+                                              'Tài khoản Firebase đã sẵn sàng. Bạn có thể tạo phòng & thiết bị mẫu hoặc bấm + Thêm.',
+                                              textAlign: TextAlign.center,
+                                              style: TextStyle(
+                                                fontSize: 12,
+                                                color: Colors.white.withValues(alpha: 0.86),
+                                              ),
+                                            ),
+                                            const SizedBox(height: 10),
+                                            FilledButton.icon(
+                                              style: FilledButton.styleFrom(
+                                                backgroundColor: const Color(0xFFF59E0B),
+                                                foregroundColor: const Color(0xFF090D12),
+                                              ),
+                                              onPressed: _seedingSample ? null : _seedSampleHome,
+                                              icon: const Icon(Icons.auto_awesome, size: 16),
+                                              label: Text(
+                                                _seedingSample
+                                                    ? 'Đang khởi tạo...'
+                                                    : 'Khởi tạo phòng & thiết bị mẫu',
+                                                style: const TextStyle(
+                                                    fontSize: 12, fontWeight: FontWeight.w700),
+                                              ),
+                                            ),
+                                            const SizedBox(height: 6),
+                                            OutlinedButton.icon(
+                                              onPressed: _openBlePairingSheet,
+                                              icon: const Icon(Icons.bluetooth_searching, size: 16, color: Color(0xFF38BDF8)),
+                                              label: const Text('Ghép đôi ESP32', style: TextStyle(fontSize: 12, color: Color(0xFFBAE6FD))),
+                                            ),
+                                          ],
+                                        )
+                                      : Text(
+                                          'Chưa có thiết bị nào trong $_selectedRoom. Bấm + Thêm để tạo mới.',
+                                          textAlign: TextAlign.center,
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            color: Colors.white.withValues(alpha: 0.82),
+                                          ),
+                                        ),
                                 )
                               else
                                 GridView.builder(
@@ -2499,251 +2685,6 @@ class _HomeShellState extends State<HomeShell> {
                     ),
                   ),
 
-                  // Inline connected camera video frame for the active room
-                  if (roomCams.isNotEmpty) ...[
-                    const SizedBox(height: 12),
-                    Builder(
-                      builder: (_) {
-                        final inlineCam = roomCams.firstWhere(
-                          (c) => c.id == _activeCameraId,
-                          orElse: () => roomCams.first,
-                        );
-                        String fallbackImg = activeRoom.imageAsset;
-                        for (final rm in rooms) {
-                          if (rm.id == inlineCam.room) {
-                            fallbackImg = rm.imageAsset;
-                            break;
-                          }
-                        }
-                        final liveUrl = _api.baseUrl.isNotEmpty
-                            ? '${_api.baseUrl}/api/camera/live?id=${Uri.encodeComponent(inlineCam.id)}'
-                            : '';
-
-                        return Container(
-                          clipBehavior: Clip.antiAlias,
-                          decoration: BoxDecoration(
-                            color: const Color(0xFF0D131B),
-                            borderRadius: BorderRadius.circular(20),
-                            border: Border.all(color: Colors.white.withValues(alpha: 0.14)),
-                            boxShadow: [
-                              BoxShadow(
-                                color: Colors.black.withValues(alpha: 0.48),
-                                blurRadius: 24,
-                                offset: const Offset(0, 12),
-                                spreadRadius: -10,
-                              ),
-                            ],
-                          ),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Padding(
-                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                                child: Row(
-                                  children: [
-                                    Container(
-                                      width: 28,
-                                      height: 28,
-                                      decoration: BoxDecoration(
-                                        color: const Color(0xFF38BDF8).withValues(alpha: 0.14),
-                                        borderRadius: BorderRadius.circular(8),
-                                        border: Border.all(color: const Color(0xFF38BDF8).withValues(alpha: 0.35)),
-                                      ),
-                                      child: const Icon(Icons.videocam_outlined, size: 15, color: Color(0xFF38BDF8)),
-                                    ),
-                                    const SizedBox(width: 8),
-                                    Expanded(
-                                      child: Column(
-                                        crossAxisAlignment: CrossAxisAlignment.start,
-                                        children: [
-                                          Text(
-                                            inlineCam.name,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: Colors.white),
-                                          ),
-                                          Text(
-                                            '${inlineCam.room} · ${inlineCam.brand}',
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: const TextStyle(fontSize: 10.5, color: Color(0xFF8B9BB0)),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                    if (roomCams.length > 1) ...[
-                                      for (var idx = 0; idx < roomCams.length; idx++) ...[
-                                        InkWell(
-                                          onTap: () => setState(() => _activeCameraId = roomCams[idx].id),
-                                          borderRadius: BorderRadius.circular(7),
-                                          child: Container(
-                                            height: 25,
-                                            padding: const EdgeInsets.symmetric(horizontal: 7),
-                                            margin: const EdgeInsets.only(right: 4),
-                                            alignment: Alignment.center,
-                                            decoration: BoxDecoration(
-                                              color: roomCams[idx].id == inlineCam.id
-                                                  ? const Color(0xFFF59E0B).withValues(alpha: 0.18)
-                                                  : Colors.white.withValues(alpha: 0.05),
-                                              borderRadius: BorderRadius.circular(7),
-                                              border: Border.all(
-                                                color: roomCams[idx].id == inlineCam.id
-                                                    ? const Color(0xFFF59E0B).withValues(alpha: 0.6)
-                                                    : Colors.white.withValues(alpha: 0.12),
-                                              ),
-                                            ),
-                                            child: Text(
-                                              'C${idx + 1}',
-                                              style: TextStyle(
-                                                fontSize: 10.5,
-                                                fontWeight: FontWeight.w600,
-                                                color: roomCams[idx].id == inlineCam.id
-                                                    ? const Color(0xFFFCD34D)
-                                                    : const Color(0xFF9FB0C3),
-                                              ),
-                                            ),
-                                          ),
-                                        ),
-                                      ],
-                                    ],
-                                    InkWell(
-                                      onTap: () => _openRtspPlayer(inlineCam),
-                                      borderRadius: BorderRadius.circular(7),
-                                      child: Container(
-                                        height: 26,
-                                        padding: const EdgeInsets.symmetric(horizontal: 8),
-                                        alignment: Alignment.center,
-                                        decoration: BoxDecoration(
-                                          color: Colors.white.withValues(alpha: 0.07),
-                                          borderRadius: BorderRadius.circular(7),
-                                          border: Border.all(color: Colors.white.withValues(alpha: 0.16)),
-                                        ),
-                                        child: const Text(
-                                          'Xem lớn',
-                                          style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600, color: Colors.white),
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              InkWell(
-                                onTap: () => _openRtspPlayer(inlineCam),
-                                child: ConstrainedBox(
-                                  constraints: const BoxConstraints(maxHeight: 225),
-                                  child: AspectRatio(
-                                    aspectRatio: 16 / 9,
-                                    child: Stack(
-                                      fit: StackFit.expand,
-                                      children: [
-                                        if (liveUrl.isNotEmpty)
-                                          Image.network(
-                                            liveUrl,
-                                            headers: _api.sessionCookie.isNotEmpty
-                                                ? {'Cookie': _api.sessionCookie}
-                                                : null,
-                                            fit: BoxFit.cover,
-                                            errorBuilder: (_, __, ___) =>
-                                                Image.asset(fallbackImg, fit: BoxFit.cover),
-                                          )
-                                        else
-                                          Image.asset(fallbackImg, fit: BoxFit.cover),
-                                        Container(
-                                          decoration: const BoxDecoration(
-                                            gradient: LinearGradient(
-                                              begin: Alignment.topCenter,
-                                              end: Alignment.bottomCenter,
-                                              colors: [
-                                                Color(0x38070A0F),
-                                                Color(0x00070A0F),
-                                                Color(0xA6070A0F),
-                                              ],
-                                            ),
-                                          ),
-                                        ),
-                                        Positioned(
-                                          right: 10,
-                                          bottom: 8,
-                                          child: Container(
-                                            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-                                            decoration: BoxDecoration(
-                                              color: Colors.black.withValues(alpha: 0.65),
-                                              borderRadius: BorderRadius.circular(6),
-                                            ),
-                                            child: Row(
-                                              mainAxisSize: MainAxisSize.min,
-                                              children: [
-                                                Container(
-                                                  width: 6,
-                                                  height: 6,
-                                                  decoration: BoxDecoration(
-                                                    shape: BoxShape.circle,
-                                                    color: inlineCam.online
-                                                        ? const Color(0xFF34D399)
-                                                        : const Color(0xFF94A3B8),
-                                                  ),
-                                                ),
-                                                const SizedBox(width: 5),
-                                                Text(
-                                                  '$_lastUpdated · RTSP',
-                                                  style: const TextStyle(
-                                                    fontSize: 10,
-                                                    fontFamily: 'monospace',
-                                                    color: Colors.white,
-                                                  ),
-                                                ),
-                                              ],
-                                            ),
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        );
-                      },
-                    ),
-                  ],
-
-                  const SizedBox(height: 12),
-
-                  // Realtime status line
-                  Wrap(
-                    spacing: 16,
-                    runSpacing: 4,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      const Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(Icons.sensors, size: 15, color: Color(0xFF34D399)),
-                          SizedBox(width: 5),
-                          Text(
-                            'Trực tiếp',
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: Color(0xFF34D399),
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ],
-                      ),
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const Icon(Icons.access_time, size: 14, color: Color(0xFF5D6C80)),
-                          const SizedBox(width: 5),
-                          Text(
-                            'Cập nhật $_lastUpdated',
-                            style: const TextStyle(fontSize: 12, color: Color(0xFF8B9BB0)),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
                 ],
               ),
             ),
