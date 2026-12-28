@@ -9,7 +9,7 @@ void main() {
   runApp(const QuanGiaApp());
 }
 
-const _appTitle = 'MÁY TÍNH MŨI NÉ SMART';
+const _appTitle = 'MTMN SMART';
 
 class _RoomMeta {
   final String docId;

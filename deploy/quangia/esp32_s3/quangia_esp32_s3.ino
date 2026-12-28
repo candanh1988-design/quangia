@@ -1,5 +1,5 @@
 /*
- * MÁY TÍNH MŨI NÉ SMART — Firmware ESP32 / ESP32-S3 (WiFi + Bluetooth BLE + Cloud Firestore)
+ * MTMN SMART — Firmware ESP32 / ESP32-S3 (WiFi + Bluetooth BLE + Cloud Firestore)
  *
  * Tính năng chính:
  *   1. Kết nối song song WiFi + Bluetooth BLE (không bị treo nếu mất WiFi).
@@ -571,7 +571,7 @@ void sendPortalPage() {
   String html = F(
     "<!doctype html><html lang='vi'><head><meta charset='utf-8'>"
     "<meta name='viewport' content='width=device-width,initial-scale=1'>"
-    "<title>Cài đặt MÁY TÍNH MŨI NÉ SMART</title>"
+    "<title>Cài đặt MTMN SMART</title>"
     "<style>"
     "*{box-sizing:border-box}body{margin:0;background:#070a0f;color:#eef2f6;font-family:system-ui,-apple-system,sans-serif;padding:16px}"
     ".card{max-width:440px;margin:0 auto;background:#10161e;border:1px solid #232f3e;border-radius:18px;padding:18px}"
@@ -583,7 +583,7 @@ void sendPortalPage() {
     ".scan{background:#151d28;color:#e2e8f0;border:1px solid #2c3a4e;border-radius:10px;padding:10px 12px;font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap}"
     ".hint{font-size:11px;color:#8b9bb0;margin-top:4px}"
     "</style></head><body><div class='card'>"
-    "<h1>MÁY TÍNH MŨI NÉ SMART</h1>"
+    "<h1>MTMN SMART</h1>"
     "<p>Kết nối ESP32 vào WiFi nhà bạn và tài khoản Firebase.</p>"
     "<form method='POST' action='/save'>"
     "<label>1. Chọn WiFi nhà bạn (băng tần 2.4GHz)</label>"

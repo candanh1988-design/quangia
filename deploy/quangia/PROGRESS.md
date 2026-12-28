@@ -18,7 +18,7 @@
   - Mục **Cấu hình → Firebase & AI** cung cấp nút chép nhanh `User UID`, `Firestore REST Endpoint`, và `Token kết nối` (ẩn mặc định, dùng cho app Android & ESP32).
   - Mục **Cấu hình → Chân ESP32** (tự động xuất hiện ngay khi ESP32-C3 Super Mini kết nối thành công qua `users/{uid}/hardware/{nodeId}`): hiển thị trực quan **danh sách 11 chân GPIO khả dụng (`0, 1, 2, 3, 4, 5, 6, 7, 10, 20, 21`)**, cho phép thiết lập 4 Relay, 2 nút TTP223/cảm biến, và IR/RF 433MHz, kiểm tra trùng chân và đẩy xuống ESP32-C3 từ xa không cần nạp lại code.
 - Thiết kế tối gọn giữ nguyên bản sắc:
-  - Thanh đầu trang 1 hàng: logo + tiêu đề **`MÁY TÍNH MŨI NÉ SMART`**, nút **`Ghép ESP32`**, **`Cấu hình` (⚙️)** và **`Đăng xuất`**.
+  - Thanh đầu trang 1 hàng: logo + tiêu đề **`MTMN SMART`**, nút **`Ghép ESP32`**, **`Cấu hình` (⚙️)** và **`Đăng xuất`**.
   - Hàng chọn khu vực hình tròn (`Tất cả`, `Khách`, `Bếp`, `Tắm`, `Ngủ`, `Vườn`), banner ảnh nền thay đổi theo phòng, và các thẻ công tắc kính phát sáng nằm nổi ngay bên trong khung ảnh khu vực.
   - Đã gỡ bỏ hoàn toàn phần Camera và mục Nhật ký hoạt động dư thừa trên Web & Android.
 
@@ -41,7 +41,7 @@
 - `lib/api_service.dart` & `lib/main.dart`: mặc định kết nối trực tiếp Firebase Cloud Firestore REST API (đăng nhập bằng Token kết nối hoặc `MTMN1.<uid>.<token>`), tích hợp tab **Cấu hình → Chân ESP32** đồng bộ danh sách 11 chân GPIO từ Firestore khi ESP32-C3 đã kết nối, vẫn giữ tùy chọn chuyển sang **VPS riêng**.
 
 ### F. Tài liệu tổng hợp & Tự động hóa GitHub Actions
-- `build-apk.yml`: tự động build `app-release.apk`, tự tiêm quyền `INTERNET`, `BLUETOOTH_SCAN` (`neverForLocation`), `BLUETOOTH_CONNECT`, `BLUETOOTH`, `BLUETOOTH_ADMIN`, `ACCESS_FINE_LOCATION` vào `AndroidManifest.xml`, đổi tên app thành **`MÁY TÍNH MŨI NÉ SMART`**, và tự đăng GitHub Release khi gắn tag `v*`.
+- `build-apk.yml`: tự động build `app-release.apk`, tự tiêm quyền `INTERNET`, `BLUETOOTH_SCAN` (`neverForLocation`), `BLUETOOTH_CONNECT`, `BLUETOOTH`, `BLUETOOTH_ADMIN`, `ACCESS_FINE_LOCATION` vào `AndroidManifest.xml`, đổi tên app thành **`MTMN SMART`**, và tự đăng GitHub Release khi gắn tag `v*`.
 - `deploy-vps.yml`: đồng bộ phần VPS tùy chọn (tự bỏ qua an toàn nếu chưa cài GitHub Secrets).
 
 ---

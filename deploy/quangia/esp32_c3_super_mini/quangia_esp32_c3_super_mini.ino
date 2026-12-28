@@ -1,5 +1,5 @@
 /*
- * MÁY TÍNH MŨI NÉ SMART — Firmware dành riêng cho ESP32-C3 Super Mini
+ * MTMN SMART — Firmware dành riêng cho ESP32-C3 Super Mini
  * (Chạy song song WiFi + Bluetooth BLE + Firebase Cloud Firestore, không cần VPS)
  *
  * Đặc điểm tối ưu cho ESP32-C3 Super Mini:
@@ -789,7 +789,7 @@ void sendPortalPage() {
   String html = F(
     "<!doctype html><html lang='vi'><head><meta charset='utf-8'>"
     "<meta name='viewport' content='width=device-width,initial-scale=1'>"
-    "<title>Cài đặt MÁY TÍNH MŨI NÉ SMART</title>"
+    "<title>Cài đặt MTMN SMART</title>"
     "<style>"
     "*{box-sizing:border-box}body{margin:0;background:#070a0f;color:#eef2f6;font-family:system-ui,-apple-system,sans-serif;padding:16px}"
     ".card{max-width:460px;margin:0 auto;background:#10161e;border:1px solid #232f3e;border-radius:18px;padding:18px}"
@@ -805,7 +805,7 @@ void sendPortalPage() {
     ".hint{font-size:11px;color:#8b9bb0;margin-top:4px}"
     ".badge{display:inline-block;background:#132a21;color:#34d399;border:1px solid #1d6e52;border-radius:8px;padding:4px 9px;font-size:11px;margin-bottom:10px}"
     "</style></head><body><div class='card'>"
-    "<h1>MÁY TÍNH MŨI NÉ SMART</h1>"
+    "<h1>MTMN SMART</h1>"
     "<div class='tabs'><a class='tab on' href='/'>WiFi &amp; Firebase</a><a class='tab' href='/pins'>Cấu hình chân GPIO</a></div>");
   if (!lanIp.isEmpty()) {
     html += "<div class='badge'>Đang nối WiFi · IP LAN: " + lanIp + "</div>";
@@ -1904,7 +1904,8 @@ class MtmnBleServerCallbacks : public BLEServerCallbacks {
 
 class MtmnBleRxCallbacks : public BLECharacteristicCallbacks {
   void onWrite(BLECharacteristic* pCharacteristic) override {
-    String chunk = pCharacteristic->getValue();
+    std::string rxVal = pCharacteristic->getValue();
+    String chunk = String(rxVal.c_str());
     if (!chunk.isEmpty()) {
       portENTER_CRITICAL(&bleMux);
       if (bleIsrRxQueue.length() + chunk.length() < 2048) {

@@ -36,7 +36,8 @@ Các chân đã được chọn để **tránh xung đột** với chân boot (`
 1. Cài gói bo **esp32** (Espressif Systems) trong **Boards Manager**.
 2. Cài thư viện trong **Library Manager**:
    - **`ArduinoJson`** (bản `7.x`)
-   - **`IRremoteESP8266`** và **`rc-switch`** *(hoặc sửa `#define ENABLE_IR_RF 0` ở dòng 38 nếu bạn chỉ dùng Relay)*
+   - **`IRremoteESP8266`** và **`rc-switch`** *(hoặc sửa `#define ENABLE_IR_RF 0` nếu chỉ dùng Relay)*
+   - *Lưu ý về Bluetooth:* Thư viện BLE (`BLEDevice.h`, `BLEServer.h`, `BLEUtils.h`, `BLE2902.h`) đã **có sẵn** trong gói bo **esp32** (Espressif Systems). **Không cài** thư viện ngoài `ESP32_BLE_Arduino` từ Library Manager để tránh xung đột `ringbuf_type_t`.
 3. Vào menu **Tools**, chọn đúng như sau:
    - **Board:** `ESP32C3 Dev Module`
    - **USB CDC On Boot:** **`Enabled`** *(bắt buộc để mở Serial Monitor qua cổng Type-C)*
@@ -44,6 +45,12 @@ Các chân đã được chọn để **tránh xung đột** với chân boot (`
    - **Flash Mode:** `DIO`
    - **Upload Speed:** `921600` (nếu báo lỗi nạp hãy hạ xuống `460800`)
 4. Nếu máy tính chưa nhận cổng nạp lần đầu: **giữ nút `BOOT` → cắm cáp USB-C (hoặc bấm `RST`) → thả `BOOT`**, chọn cổng COM mới hiện rồi bấm **Upload**.
+
+### Cách khác không cần Arduino IDE: PlatformIO & GitHub Actions (`.bin`)
+- **Tự động build file `.bin` trên GitHub Actions:** mở tab **Actions → Build ESP32-C3 Firmware (.bin) → Run workflow** (hoặc đẩy code lên `main` trong thư mục `deploy/quangia/esp32_c3_super_mini/`). Khi chạy xong, tải gói **`mtmn-smart-esp32c3-bin`**:
+  - **`mtmn-smart-esp32c3-merged.bin`**: nạp **1 file duy nhất ở địa chỉ `0x0`** bằng **ESP Web Tool** (Chrome/Edge) hoặc **ESP Flash Download Tool** (`Chip: ESP32-C3`, `Flash Mode: DIO`, `Flash Size: 4MB`).
+  - **`mtmn-smart-esp32c3-app.bin`**: chỉ phần chương trình (nếu nạp riêng ở địa chỉ `0x10000`).
+- **Build trên máy bằng PlatformIO (VS Code):** mở thư mục `deploy/quangia/esp32_c3_super_mini/` (đã có sẵn `platformio.ini` ghim đúng `espressif32 @ 6.12.0` / Arduino core `2.0.17` và 3 thư viện `ArduinoJson`, `IRremoteESP8266`, `rc-switch`) rồi bấm **Build** / **Upload**. Không bị xung đột thư viện `ESP32_BLE_Arduino`.
 
 ---
 

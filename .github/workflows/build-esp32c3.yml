@@ -1,0 +1,118 @@
+name: Build ESP32-C3 Firmware (.bin)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "deploy/quangia/esp32_c3_super_mini/**"
+      - ".github/workflows/build-esp32c3.yml"
+    tags:
+      - "v*"
+      - "fw-*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-esp32c3:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: deploy/quangia/esp32_c3_super_mini
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Cache PlatformIO
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/pip
+            ~/.platformio
+          key: ${{ runner.os }}-pio-${{ hashFiles('deploy/quangia/esp32_c3_super_mini/platformio.ini') }}
+          restore-keys: |
+            ${{ runner.os }}-pio-
+
+      - name: Install PlatformIO
+        run: |
+          python -m pip install --upgrade pip
+          pip install --upgrade platformio
+
+      - name: Build firmware with PlatformIO
+        run: pio run -e esp32-c3-supermini
+
+      - name: Merge single flashable binary (0x0)
+        run: |
+          python3 - <<'PY'
+          import os
+          import subprocess
+          import sys
+          from pathlib import Path
+
+          build_dir = Path(".pio/build/esp32-c3-supermini")
+          pio_home = Path(os.environ.get("PLATFORMIO_CORE_DIR", Path.home() / ".platformio"))
+          esptool = pio_home / "packages" / "tool-esptoolpy" / "esptool.py"
+          boot_app0 = pio_home / "packages" / "framework-arduinoespressif32" / "tools" / "partitions" / "boot_app0.bin"
+
+          out_dir = Path("dist")
+          out_dir.mkdir(exist_ok=True)
+          merged_bin = out_dir / "mtmn-smart-esp32c3-merged.bin"
+          app_bin = out_dir / "mtmn-smart-esp32c3-app.bin"
+
+          for required in [
+              esptool,
+              boot_app0,
+              build_dir / "bootloader.bin",
+              build_dir / "partitions.bin",
+              build_dir / "firmware.bin",
+          ]:
+              if not required.exists():
+                  sys.exit(f"Missing required build file: {required}")
+
+          app_bin.write_bytes((build_dir / "firmware.bin").read_bytes())
+
+          cmd = [
+              sys.executable,
+              str(esptool),
+              "--chip", "esp32c3",
+              "merge_bin",
+              "-o", str(merged_bin),
+              "--flash_mode", "dio",
+              "--flash_freq", "80m",
+              "--flash_size", "4MB",
+              "0x0000", str(build_dir / "bootloader.bin"),
+              "0x8000", str(build_dir / "partitions.bin"),
+              "0xe000", str(boot_app0),
+              "0x10000", str(build_dir / "firmware.bin"),
+          ]
+          print("Running:", " ".join(cmd))
+          subprocess.check_call(cmd)
+          print(f"Created {merged_bin} ({merged_bin.stat().st_size:,} bytes)")
+          print(f"Created {app_bin} ({app_bin.stat().st_size:,} bytes)")
+          PY
+
+      - name: Upload firmware .bin artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: mtmn-smart-esp32c3-bin
+          path: |
+            deploy/quangia/esp32_c3_super_mini/dist/mtmn-smart-esp32c3-merged.bin
+            deploy/quangia/esp32_c3_super_mini/dist/mtmn-smart-esp32c3-app.bin
+          retention-days: 30
+
+      - name: Publish GitHub Release on version/fw tag
+        if: startsWith(github.ref, 'refs/tags/v') || startsWith(github.ref, 'refs/tags/fw-')
+        uses: softprops/action-gh-release@v2
+        with:
+          name: "MTMN SMART ESP32-C3 ${{ github.ref_name }}"
+          files: |
+            deploy/quangia/esp32_c3_super_mini/dist/mtmn-smart-esp32c3-merged.bin
+            deploy/quangia/esp32_c3_super_mini/dist/mtmn-smart-esp32c3-app.bin
+          generate_release_notes: true

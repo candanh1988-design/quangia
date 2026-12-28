@@ -1,4 +1,4 @@
-# Hướng dẫn build APK Android — MÁY TÍNH MŨI NÉ SMART (Flutter)
+# Hướng dẫn build APK Android — MTMN SMART (Flutter)
 
 Dự án dùng:
 - **`http`**: đồng bộ trực tiếp với **Firebase Cloud Firestore** (`glowing-frame-ntpdm` / `ai-studio-qungianh-f359b8fa-8fda-4f6e-bce5-04e21b7394d5`) không cần VPS, hoặc tùy chọn kết nối VPS (`server.py`) cũ.
@@ -43,7 +43,7 @@ build/app/outputs/flutter-apk/app-release.apk
 Chép file đó sang điện thoại Android để cài đặt (hoặc chạy `flutter install` khi cắm cáp USB).
 
 ## Giao diện & tính năng đã đồng bộ giống bản web
-- Tiêu đề **`MÁY TÍNH MŨI NÉ SMART`** hiển thị rõ trên thanh đầu trang và màn hình đăng nhập.
+- Tiêu đề **`MTMN SMART`** hiển thị rõ trên thanh đầu trang và màn hình đăng nhập.
 - Hàng nút chọn khu vực dạng **icon tròn** (`Tất cả`, `Khách`, `Bếp`, `Tắm`, `Ngủ`, `Vườn`) và đồng bộ thêm/sửa/xóa khu vực trực tiếp với Firestore.
 - **Banner ảnh phòng** (`assets/rooms/*.jpg`) kèm nền mờ twilight và các thẻ công tắc kính phát sáng nhỏ gọn ngay bên trong khung ảnh.
 - Thẻ thiết bị có công tắc **I/O** giống web, ánh sáng viền theo màu loại thiết bị và nút **bút chì (✏️)** để **đổi tên, đổi khu vực, đổi biểu tượng** hoặc xóa thiết bị (có hộp thoại xác nhận).

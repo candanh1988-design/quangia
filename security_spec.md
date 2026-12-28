@@ -1,4 +1,4 @@
-# Security Specification — MÁY TÍNH MŨI NÉ SMART (Firestore)
+# Security Specification — MTMN SMART (Firestore)
 
 ## 1. Data Invariants & Relationship Mapping
 - **Master Source of Truth:** `/users/{userId}` (document ID == Firebase Auth `uid`, created only by that verified user).

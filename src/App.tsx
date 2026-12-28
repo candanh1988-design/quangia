@@ -1204,7 +1204,7 @@ export default function App() {
               <SmartHomeMark />
             </span>
             <div>
-              <h1 className="text-base font-bold tracking-tight text-white">MÁY TÍNH MŨI NÉ SMART</h1>
+              <h1 className="text-base font-bold tracking-tight text-white">MTMN SMART</h1>
               <p className="text-xs text-[#8b9bb0]">Điều khiển & đồng bộ trực tiếp qua Firebase</p>
             </div>
           </div>
@@ -1262,7 +1262,7 @@ export default function App() {
               <SmartHomeMark />
             </span>
             <span className="min-w-0 truncate text-[14px] leading-snug font-bold tracking-tight text-white sm:text-[16px]">
-              MÁY TÍNH MŨI NÉ SMART
+              MTMN SMART
             </span>
           </div>
 
@@ -1804,7 +1804,7 @@ export default function App() {
             <p className="text-[13px] leading-relaxed text-[#9fb0c3]">
               Trên điện thoại hoặc máy tính, mở menu trình duyệt và chọn{' '}
               <strong className="text-white">Thêm vào màn hình chính</strong> hoặc{' '}
-              <strong className="text-white">Cài đặt ứng dụng</strong> để mở nhanh MÁY TÍNH MŨI NÉ SMART.
+              <strong className="text-white">Cài đặt ứng dụng</strong> để mở nhanh MTMN SMART.
             </p>
             <div className="mt-4 flex justify-end">
               <button
