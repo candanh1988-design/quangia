@@ -32,7 +32,7 @@
 - `esp32_c3_super_mini/quangia_esp32_c3_super_mini.ino` + `README.md` và `esp32_s3/quangia_esp32_s3.ino`:
   - Chạy song song **WiFi + Bluetooth BLE (`MTMN-SMART`)** + **Captive Portal (`MTMN-SMART-SETUP` tại `192.168.4.1`)** tích hợp quét danh sách WiFi xung quanh (`WIFI_AP_STA`, tự tắt AP sau khi nối xong WiFi & Firebase).
   - Bộ đệm ghép gói BLE chia nhỏ MTU (`bleStreamBuf`, kết thúc `\n` + tương thích ngược lệnh đơn) nhận mượt mà `PAIR MTMN1.<uid>.<token>` và `WIFI ssid|pass` từ cả Web Bluetooth lẫn app Android.
-  - Trên ESP32-C3 Super Mini: GPIO an toàn `4,5,6,7` (4 Relay), `0,1` (IR), `3,10` (RF), `GPIO 8` (LED trạng thái), `GPIO 9` (bấm nhanh bật/tắt Relay 1, giữ `2.5s` phát WiFi cài đặt `MTMN-SMART-SETUP`, giữ `6.5s` xóa Flash NVS), hạ nhẹ `WIFI_POWER_11dBm` chống sụt áp kén WiFi.
+  - Trên ESP32-C3 Super Mini: GPIO an toàn `4,5,6,7` (4 Relay), **`20,21` (2 nút cảm ứng `TTP223` điều khiển `quat_phong_ngu` & `den_phong_ngu`, đồng bộ 2 chiều lên Firebase/BLE)**, `0,1` (IR), `3,10` (RF), `GPIO 8` (LED trạng thái), `GPIO 9` (bấm nhanh bật/tắt Relay 1, giữ `2.5s` phát WiFi cài đặt `MTMN-SMART-SETUP`, giữ `6.5s` xóa Flash NVS), hạ nhẹ `WIFI_POWER_11dBm` chống sụt áp kén WiFi. (Bản `esp32_s3` dùng `GPIO 1,2` cho 2 nút `TTP223`).
 
 ### E. Dự án Flutter Android build APK (`deploy/quangia/flutter_app/`)
 - Gói sử dụng: `http`, `shared_preferences`, `flutter_blue_plus`, `permission_handler`.

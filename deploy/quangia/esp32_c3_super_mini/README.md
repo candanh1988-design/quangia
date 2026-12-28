@@ -7,7 +7,7 @@ Firmware nằm tại:
 
 ## 1. Sơ đồ chân trên ESP32-C3 Super Mini
 
-Các chân đã được chọn để **tránh xung đột** với chân boot (`GPIO 2, 8, 9`), Flash nội (`GPIO 11–17`), USB (`GPIO 18, 19`) và UART0 (`GPIO 20, 21`):
+Các chân đã được chọn để **tránh xung đột** với chân boot (`GPIO 2, 8, 9`), Flash nội (`GPIO 11–17`), và USB (`GPIO 18, 19`):
 
 | Chức năng | Chân ESP32-C3 Super Mini | Ghi chú |
 | --- | --- | --- |
@@ -15,6 +15,8 @@ Các chân đã được chọn để **tránh xung đột** với chân boot (`
 | Relay 2 (`den_phong_ngu`) | `GPIO 5` | Active LOW |
 | Relay 3 (`den_ngu`) | `GPIO 6` | Active LOW |
 | Relay 4 (`den_san_vuon`) | `GPIO 7` | Active LOW |
+| Nút cảm ứng TTP223 #1 (chạm bật/tắt `quat_phong_ngu`) | `GPIO 20` | Nối `VCC → 3.3V`, `GND → GND`, `I/O → GPIO 20` (để mặc định không hàn cầu A/B; bật `USB CDC On Boot: Enabled`) |
+| Nút cảm ứng TTP223 #2 (chạm bật/tắt `den_phong_ngu`) | `GPIO 21` | Nối `VCC → 3.3V`, `GND → GND`, `I/O → GPIO 21` (đồng bộ 2 chiều lên Firebase & Bluetooth ngay khi chạm) |
 | Thu IR (`VS1838B`) | `GPIO 0` | Cấp `3.3V` |
 | Phát IR (`LED IR + S8050`) | `GPIO 1` | Qua transistor + trở `100Ω–220Ω` |
 | Thu RF 433MHz | `GPIO 3` | Nếu dùng module `5V` phải qua cầu phân áp xuống `3.3V` |
@@ -22,7 +24,10 @@ Các chân đã được chọn để **tránh xung đột** với chân boot (`
 | LED báo trạng thái (trên bo) | `GPIO 8` | Nháy nhanh = chờ WiFi · Nháy chậm = chờ Firebase · Sáng đứng = Đã thông |
 | Nút `BOOT` (trên bo) | `GPIO 9` | Bấm nhanh = bật/tắt Relay 1 · Giữ `2.5 giây` = phát WiFi cài đặt `MTMN-SMART-SETUP` · Giữ `6.5 giây` = xóa cấu hình |
 
-> **Lưu ý nguồn:** Module relay 4 kênh nên cấp nguồn `5V` riêng cho cuộn hút (nối chung `GND` với ESP32-C3), tránh sụt áp làm mạch khởi động lại.
+> **Lưu ý nguồn & cảm ứng TTP223:**
+> - Module relay 4 kênh nên cấp nguồn `5V` riêng cho cuộn hút (nối chung `GND` với ESP32-C3), tránh sụt áp làm mạch khởi động lại.
+> - Hai module `TTP223` cấp nguồn **`3.3V`** (không hàn cầu nối `A` hay `B` trên bo TTP223 để chạy chế độ nhấn nhả Active-HIGH). Chờ ~1.5 giây sau khi cấp nguồn để TTP223 tự hiệu chuẩn bề mặt rồi mới chạm.
+> - Do dùng `GPIO 20/21` cho 2 nút cảm ứng, mục **Tools → USB CDC On Boot** bắt buộc phải chọn **`Enabled`** để Serial chạy qua cổng USB-C (`GPIO 18/19`) mà không đụng chân `20/21`.
 
 ---
 

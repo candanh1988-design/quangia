@@ -65,22 +65,30 @@ const char* SETUP_AP_SSID           = "MTMN-SMART-SETUP";
 #define BLE_RX_CHAR_UUID "beb5483e-36e1-4688-b7f5-ea07361b26a8" // Điện thoại gửi lệnh vào ESP32 (Write)
 #define BLE_TX_CHAR_UUID "1c95d5e3-d8f7-4e3a-a7c5-9b2a1c4f0101" // ESP32 gửi trạng thái ra điện thoại (Read + Notify)
 
+// 2 nút cảm ứng TTP223 (cấp 3.3V)
+#define ENABLE_TOUCH_BUTTONS 1
+constexpr bool TOUCH_ACTIVE_HIGH = true; // Mặc định TTP223 xuất HIGH (3.3V) khi chạm
+
 // ======== SƠ ĐỒ CHÂN AN TOÀN (tự chọn theo ESP32-S3, ESP32-C3 hoặc ESP32 thường) ========
 #if defined(CONFIG_IDF_TARGET_ESP32S3)
 constexpr int PIN_RELAY_1 = 4;
 constexpr int PIN_RELAY_2 = 5;
 constexpr int PIN_RELAY_3 = 6;
 constexpr int PIN_RELAY_4 = 7;
+constexpr int PIN_TOUCH_1 = 1;  // Nút cảm ứng 1 -> quat_phong_ngu
+constexpr int PIN_TOUCH_2 = 2;  // Nút cảm ứng 2 -> den_phong_ngu
 constexpr int PIN_IR_RX   = 15; // Đầu thu hồng ngoại VS1838B (3.3V)
 constexpr int PIN_IR_TX   = 16; // Transistor S8050/2N2222 điều khiển LED phát IR
 constexpr int PIN_RF_RX   = 17; // Thu RF 433MHz (nếu module 5V PHẢI qua cầu phân áp 3.3V)
 constexpr int PIN_RF_TX   = 18; // Phát RF 433MHz
 #elif defined(CONFIG_IDF_TARGET_ESP32C3)
-// ESP32-C3 Super Mini (tránh GPIO 2,8,9 strapping, 11-17 Flash, 18-19 USB, 20-21 UART0)
+// ESP32-C3 Super Mini (tránh GPIO 2,8,9 strapping, 11-17 Flash, 18-19 USB)
 constexpr int PIN_RELAY_1 = 4;
 constexpr int PIN_RELAY_2 = 5;
 constexpr int PIN_RELAY_3 = 6;
 constexpr int PIN_RELAY_4 = 7;
+constexpr int PIN_TOUCH_1 = 20; // Nút cảm ứng 1 -> quat_phong_ngu
+constexpr int PIN_TOUCH_2 = 21; // Nút cảm ứng 2 -> den_phong_ngu
 constexpr int PIN_IR_RX   = 0;
 constexpr int PIN_IR_TX   = 1;
 constexpr int PIN_RF_RX   = 3;
@@ -91,6 +99,8 @@ constexpr int PIN_RELAY_1 = 25;
 constexpr int PIN_RELAY_2 = 26;
 constexpr int PIN_RELAY_3 = 27;
 constexpr int PIN_RELAY_4 = 32;
+constexpr int PIN_TOUCH_1 = 18; // Nút cảm ứng 1 -> quat_phong_ngu
+constexpr int PIN_TOUCH_2 = 19; // Nút cảm ứng 2 -> den_phong_ngu
 constexpr int PIN_IR_RX   = 14;
 constexpr int PIN_IR_TX   = 13;
 constexpr int PIN_RF_RX   = 33;
@@ -114,6 +124,23 @@ RelayMap RELAYS[] = {
   {"den_san_vuon",   PIN_RELAY_4, false},
 };
 constexpr size_t RELAY_COUNT = sizeof(RELAYS) / sizeof(RELAYS[0]);
+
+struct TouchButtonState {
+  int gpio;
+  size_t relayIndex;
+  bool lastRaw;
+  bool stableActive;
+  unsigned long lastChangeMs;
+  unsigned long lastToggleMs;
+};
+
+#if ENABLE_TOUCH_BUTTONS
+TouchButtonState TOUCH_BTNS[] = {
+  {PIN_TOUCH_1, 0, false, false, 0, 0},
+  {PIN_TOUCH_2, 1, false, false, 0, 0},
+};
+constexpr size_t TOUCH_BTN_COUNT = sizeof(TOUCH_BTNS) / sizeof(TOUCH_BTNS[0]);
+#endif
 
 Preferences prefs;
 IRrecv irrecv(PIN_IR_RX);
@@ -1073,9 +1100,55 @@ void processBleStream(unsigned long now) {
   }
 }
 
+void setupTouchButtons() {
+#if ENABLE_TOUCH_BUTTONS
+  for (size_t i = 0; i < TOUCH_BTN_COUNT; i++) {
+    pinMode(TOUCH_BTNS[i].gpio, TOUCH_ACTIVE_HIGH ? INPUT_PULLDOWN : INPUT_PULLUP);
+    TOUCH_BTNS[i].lastRaw = false;
+    TOUCH_BTNS[i].stableActive = false;
+    TOUCH_BTNS[i].lastChangeMs = 0;
+    TOUCH_BTNS[i].lastToggleMs = 0;
+  }
+#endif
+}
+
+void handleTouchButtons(unsigned long now) {
+#if ENABLE_TOUCH_BUTTONS
+  if (now < 1500) return;
+  for (size_t i = 0; i < TOUCH_BTN_COUNT; i++) {
+    TouchButtonState& tb = TOUCH_BTNS[i];
+    if (tb.relayIndex >= RELAY_COUNT) continue;
+    int rawLevel = digitalRead(tb.gpio);
+    bool active = TOUCH_ACTIVE_HIGH ? (rawLevel == HIGH) : (rawLevel == LOW);
+    if (active != tb.lastRaw) {
+      tb.lastRaw = active;
+      tb.lastChangeMs = now;
+    }
+    if ((now - tb.lastChangeMs >= 45) && (active != tb.stableActive)) {
+      tb.stableActive = active;
+      if (active && (now - tb.lastToggleMs >= 250)) {
+        tb.lastToggleMs = now;
+        const char* devId = RELAYS[tb.relayIndex].deviceId;
+        if (toggleRelayById(devId)) {
+          Serial.printf("[TOUCH] Nut %u -> %s: %s\n",
+                        static_cast<unsigned>(i + 1),
+                        devId,
+                        RELAYS[tb.relayIndex].state ? "ON" : "OFF");
+          pushRelayStateToNetwork(devId, RELAYS[tb.relayIndex].state);
+          notifyBleStatus();
+        }
+      }
+    }
+  }
+#else
+  (void)now;
+#endif
+}
+
 void setup() {
   Serial.begin(115200);
   loadConfigAndRelays();
+  setupTouchButtons();
 
   irrecv.enableIRIn();
   irsend.begin();
@@ -1094,6 +1167,7 @@ void setup() {
 
 void loop() {
   unsigned long now = millis();
+  handleTouchButtons(now);
 
   if (setupApActive) {
     setupDns.processNextRequest();

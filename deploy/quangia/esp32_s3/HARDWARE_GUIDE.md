@@ -10,6 +10,8 @@ Gợi ý dùng bo **ESP32-S3-DevKitC-1 N16R8** (16MB Flash, 8MB PSRAM) vì đủ
 | Relay kênh 2 (`den_phong_ngu`) | Module relay opto 4 kênh (5V) | `GPIO 5` | Khớp sẵn với 2 thiết bị mẫu trên Web & Android |
 | Relay kênh 3 (`den_ngu`) | Module relay opto 4 kênh (5V) | `GPIO 6` | — |
 | Relay kênh 4 (`den_san_vuon`) | Module relay opto 4 kênh (5V) | `GPIO 7` | — |
+| Nút cảm ứng 1 (`quat_phong_ngu`) | Module cảm ứng `TTP223` (3.3V) | `GPIO 1` | Cấp `3.3V`, để mặc định không hàn cầu A/B (ESP32 thường dùng `GPIO 18`) |
+| Nút cảm ứng 2 (`den_phong_ngu`) | Module cảm ứng `TTP223` (3.3V) | `GPIO 2` | Cấp `3.3V`, đồng bộ 2 chiều lên Firebase & BLE (ESP32 thường dùng `GPIO 19`) |
 | Thu IR (học remote) | VS1838B | `GPIO 15` | Cấp `3.3V` |
 | Phát IR (điều khiển TV/điều hòa/quạt) | LED IR 940nm + S8050/2N2222 | `GPIO 16` | **Không** nối LED IR trực tiếp vào GPIO; qua transistor + trở 100Ω–220Ω |
 | Thu RF 433MHz | RXB6 / SRX882 | `GPIO 17` | Nếu cấp `5V`, **bắt buộc** qua cầu phân áp 10kΩ/20kΩ xuống `3.3V` |

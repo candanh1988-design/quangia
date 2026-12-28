@@ -87,6 +87,12 @@ constexpr int PIN_RELAY_4   = 7;
 constexpr int PIN_STATUS_LED = 8; // LED xanh dương gắn sẵn trên bo Super Mini (LOW = sáng)
 constexpr int PIN_BOOT_BTN   = 9; // Nút BOOT gắn sẵn trên bo Super Mini (LOW = nhấn)
 
+// 2 nút cảm ứng TTP223 (cấp 3.3V, dùng GPIO 20/21 — an toàn khi bật USB CDC On Boot)
+#define ENABLE_TOUCH_BUTTONS 1
+constexpr int PIN_TOUCH_1    = 20; // Chạm để bật/tắt Thiết bị 1 (quat_phong_ngu)
+constexpr int PIN_TOUCH_2    = 21; // Chạm để bật/tắt Thiết bị 2 (den_phong_ngu)
+constexpr bool TOUCH_ACTIVE_HIGH = true; // Mặc định TTP223 xuất HIGH (3.3V) khi chạm
+
 #if ENABLE_IR_RF
 constexpr int PIN_IR_RX     = 0;  // Thu IR VS1838B (3.3V)
 constexpr int PIN_IR_TX     = 1;  // Phát IR qua transistor S8050/2N2222
@@ -154,6 +160,24 @@ bool btnPrevLow = false;
 unsigned long btnDownMs = 0;
 bool btnApHandled = false;
 bool btnResetHandled = false;
+
+// 2 nút cảm ứng TTP223 (chống dội & chống nhiễu lúc vừa cấp nguồn)
+struct TouchButtonState {
+  int gpio;
+  size_t relayIndex;
+  bool lastRaw;
+  bool stableActive;
+  unsigned long lastChangeMs;
+  unsigned long lastToggleMs;
+};
+
+#if ENABLE_TOUCH_BUTTONS
+TouchButtonState TOUCH_BTNS[] = {
+  {PIN_TOUCH_1, 0, false, false, 0, 0},
+  {PIN_TOUCH_2, 1, false, false, 0, 0},
+};
+constexpr size_t TOUCH_BTN_COUNT = sizeof(TOUCH_BTNS) / sizeof(TOUCH_BTNS[0]);
+#endif
 
 // Bộ đệm nhận lệnh từ USB Serial Monitor
 String serialLineBuf;
@@ -1179,6 +1203,51 @@ void processBleStream(unsigned long now) {
   }
 }
 
+void setupTouchButtons() {
+#if ENABLE_TOUCH_BUTTONS
+  for (size_t i = 0; i < TOUCH_BTN_COUNT; i++) {
+    pinMode(TOUCH_BTNS[i].gpio, TOUCH_ACTIVE_HIGH ? INPUT_PULLDOWN : INPUT_PULLUP);
+    TOUCH_BTNS[i].lastRaw = false;
+    TOUCH_BTNS[i].stableActive = false;
+    TOUCH_BTNS[i].lastChangeMs = 0;
+    TOUCH_BTNS[i].lastToggleMs = 0;
+  }
+#endif
+}
+
+void handleTouchButtons(unsigned long now) {
+#if ENABLE_TOUCH_BUTTONS
+  if (now < 1500) return; // Chờ TTP223 tự cân bằng điện dung 0.5-1.5s lúc mới cấp nguồn
+  for (size_t i = 0; i < TOUCH_BTN_COUNT; i++) {
+    TouchButtonState& tb = TOUCH_BTNS[i];
+    if (tb.relayIndex >= RELAY_COUNT) continue;
+    int rawLevel = digitalRead(tb.gpio);
+    bool active = TOUCH_ACTIVE_HIGH ? (rawLevel == HIGH) : (rawLevel == LOW);
+    if (active != tb.lastRaw) {
+      tb.lastRaw = active;
+      tb.lastChangeMs = now;
+    }
+    if ((now - tb.lastChangeMs >= 45) && (active != tb.stableActive)) {
+      tb.stableActive = active;
+      if (active && (now - tb.lastToggleMs >= 250)) {
+        tb.lastToggleMs = now;
+        const char* devId = RELAYS[tb.relayIndex].deviceId;
+        if (toggleRelayById(devId)) {
+          Serial.printf("[TOUCH] Nut %u -> %s: %s\n",
+                        static_cast<unsigned>(i + 1),
+                        devId,
+                        RELAYS[tb.relayIndex].state ? "ON" : "OFF");
+          pushRelayStateToNetwork(devId, RELAYS[tb.relayIndex].state);
+          notifyBleStatus();
+        }
+      }
+    }
+  }
+#else
+  (void)now;
+#endif
+}
+
 void setup() {
   Serial.begin(115200);
   pinMode(PIN_STATUS_LED, OUTPUT);
@@ -1186,6 +1255,7 @@ void setup() {
   pinMode(PIN_BOOT_BTN, INPUT_PULLUP);
 
   loadConfigAndRelays();
+  setupTouchButtons();
 
 #if ENABLE_IR_RF
   irrecv.enableIRIn();
@@ -1208,6 +1278,7 @@ void loop() {
 
   updateStatusLed(now);
   handleBootButton(now);
+  handleTouchButtons(now);
   handleSerialInput();
 
   if (setupApActive) {
