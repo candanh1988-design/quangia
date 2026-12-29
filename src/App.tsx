@@ -165,8 +165,6 @@ const SAFE_C3_GPIOS = [0, 1, 2, 3, 4, 5, 6, 7, 10, 20, 21] as const;
 const FIXED_CHANNEL_DEFS = [
   { id: 'k1', defaultName: 'Nút 1', slot: 1 as const },
   { id: 'k2', defaultName: 'Nút 2', slot: 2 as const },
-  { id: 'k3', defaultName: 'Nút 3', slot: 3 as const },
-  { id: 'k4', defaultName: 'Nút 4', slot: 4 as const },
 ] as const;
 
 function getFixedChannelSlot(id: string): 1 | 2 | 3 | 4 | null {
@@ -924,8 +922,8 @@ export default function App() {
       r4Pin: -1,
       r1Id: 'k1',
       r2Id: 'k2',
-      r3Id: 'k3',
-      r4Id: 'k4',
+      r3Id: '',
+      r4Id: '',
       r1Low: true,
       r2Low: true,
       r3Low: true,
