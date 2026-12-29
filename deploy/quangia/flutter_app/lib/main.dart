@@ -223,7 +223,11 @@ class _HomeShellState extends State<HomeShell> {
   List<HomeDevice> _devices = [];
   List<HardwareNodeConfig> _hardwareNodes = [];
 
-  final _fbTokenCtrl = TextEditingController();
+  final _emailCtrl = TextEditingController();
+  final _emailPassCtrl = TextEditingController();
+  bool _isSignUpMode = false;
+  bool _hideEmailPw = true;
+  String _loginHintMsg = '';
 
   @override
   void initState() {
@@ -233,7 +237,8 @@ class _HomeShellState extends State<HomeShell> {
 
   @override
   void dispose() {
-    _fbTokenCtrl.dispose();
+    _emailCtrl.dispose();
+    _emailPassCtrl.dispose();
     super.dispose();
   }
 
@@ -313,7 +318,17 @@ class _HomeShellState extends State<HomeShell> {
     } catch (e) {
       if (!mounted) return;
       if (e.toString().contains('UNAUTHORIZED')) {
-        setState(() => _loggedIn = false);
+        await _api.logout();
+        if (!mounted) return;
+        final localDevs = await _api.loadLocalDevices();
+        if (!mounted) return;
+        setState(() {
+          _devices = localDevs;
+          _loggedIn = true;
+          _devicesLoaded = true;
+          _onboardingBypassed = localDevs.isNotEmpty;
+          _error = null;
+        });
       } else {
         setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
       }
@@ -336,17 +351,120 @@ class _HomeShellState extends State<HomeShell> {
     }
   }
 
-  Future<void> _doLogin() async {
+  Future<void> _enterLocalMode() async {
+    final localDevs = await _api.loadLocalDevices();
+    if (!mounted) return;
+    setState(() {
+      _devices = localDevs;
+      _loggedIn = true;
+      _devicesLoaded = true;
+      _onboardingBypassed = localDevs.isNotEmpty;
+      _error = null;
+      _loginHintMsg = '';
+    });
+  }
+
+  Future<void> _doEmailAuth() async {
     setState(() {
       _loading = true;
       _error = null;
+      _loginHintMsg = '';
     });
     try {
-      await _api.loginWithFirebaseToken(_fbTokenCtrl.text);
-      _fbTokenCtrl.clear();
-      await _refresh();
+      if (_isSignUpMode) {
+        await _api.registerWithEmail(_emailCtrl.text, _emailPassCtrl.text);
+        if (!mounted) return;
+        setState(() {
+          _isSignUpMode = false;
+          _loginHintMsg =
+              'Đã tạo tài khoản và gửi email xác minh! Mở hộp thư (kể cả Spam) bấm link xác minh rồi bấm Đăng nhập.';
+        });
+      } else {
+        await _api.loginWithEmail(_emailCtrl.text, _emailPassCtrl.text);
+        await _refresh();
+        if (_devices.isEmpty) {
+          await _api.provisionDefaultEsp32HomeFirebase(
+            createRooms: _customRooms.isEmpty,
+            createDevices: true,
+            seedHardware: false,
+          );
+          await _refresh(silent: true);
+        }
+      }
     } catch (e) {
-      setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
+      if (mounted) {
+        setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
+      }
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _doPasswordReset() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+      _loginHintMsg = '';
+    });
+    try {
+      await _api.sendPasswordResetEmail(_emailCtrl.text);
+      if (mounted) {
+        setState(() {
+          _loginHintMsg = 'Đã gửi email đặt lại mật khẩu. Vui lòng kiểm tra hộp thư.';
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
+      }
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _doResendVerify() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+      _loginHintMsg = '';
+    });
+    try {
+      await _api.resendPendingEmailVerification();
+      if (mounted) {
+        setState(() {
+          _loginHintMsg = 'Đã gửi lại email xác minh. Hãy kiểm tra hộp thư (kể cả Spam).';
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
+      }
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _doGoogleLogin() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+      _loginHintMsg = '';
+    });
+    try {
+      await _api.loginWithGoogle();
+      await _refresh();
+      if (_devices.isEmpty) {
+        await _api.provisionDefaultEsp32HomeFirebase(
+          createRooms: _customRooms.isEmpty,
+          createDevices: true,
+          seedHardware: false,
+        );
+        await _refresh(silent: true);
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
+      }
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -3111,28 +3229,139 @@ class _HomeShellState extends State<HomeShell> {
                             ),
                           ],
                         ),
-                        const SizedBox(height: 16),
-                        const Text(
-                          'Mở bản Web → Cấu hình → Firebase & AI → bấm Chép ở dòng "Token kết nối" rồi dán vào đây.',
-                          style: TextStyle(color: Color(0xFF9FB0C3), fontSize: 12, height: 1.4),
+                        const SizedBox(height: 14),
+                        Container(
+                          padding: const EdgeInsets.all(3),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF090D12),
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(color: const Color(0xFF1E2836)),
+                          ),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: InkWell(
+                                  onTap: _loading
+                                      ? null
+                                      : () => setState(() {
+                                            _isSignUpMode = false;
+                                            _error = null;
+                                            _loginHintMsg = '';
+                                          }),
+                                  borderRadius: BorderRadius.circular(8),
+                                  child: Container(
+                                    height: 34,
+                                    alignment: Alignment.center,
+                                    decoration: BoxDecoration(
+                                      color: !_isSignUpMode
+                                          ? const Color(0xFF1E293B)
+                                          : Colors.transparent,
+                                      borderRadius: BorderRadius.circular(8),
+                                    ),
+                                    child: Text(
+                                      'Đăng nhập',
+                                      style: TextStyle(
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: !_isSignUpMode
+                                            ? Colors.white
+                                            : const Color(0xFF8B9BB0),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              Expanded(
+                                child: InkWell(
+                                  onTap: _loading
+                                      ? null
+                                      : () => setState(() {
+                                            _isSignUpMode = true;
+                                            _error = null;
+                                            _loginHintMsg = '';
+                                          }),
+                                  borderRadius: BorderRadius.circular(8),
+                                  child: Container(
+                                    height: 34,
+                                    alignment: Alignment.center,
+                                    decoration: BoxDecoration(
+                                      color: _isSignUpMode
+                                          ? const Color(0xFF1E293B)
+                                          : Colors.transparent,
+                                      borderRadius: BorderRadius.circular(8),
+                                    ),
+                                    child: Text(
+                                      'Đăng ký',
+                                      style: TextStyle(
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: _isSignUpMode
+                                            ? Colors.white
+                                            : const Color(0xFF8B9BB0),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
                         const SizedBox(height: 12),
                         TextField(
-                          controller: _fbTokenCtrl,
-                          obscureText: true,
+                          controller: _emailCtrl,
+                          keyboardType: TextInputType.emailAddress,
+                          autocorrect: false,
                           decoration: InputDecoration(
-                            labelText: 'Token kết nối Firebase',
-                            hintText: 'Dán token từ bản Web',
+                            labelText: 'Email',
+                            hintText: 'ban@example.com',
                             filled: true,
                             fillColor: const Color(0xFF090D12),
                             border: OutlineInputBorder(borderRadius: BorderRadius.circular(11)),
                           ),
                         ),
+                        const SizedBox(height: 10),
+                        TextField(
+                          controller: _emailPassCtrl,
+                          obscureText: _hideEmailPw,
+                          decoration: InputDecoration(
+                            labelText: 'Mật khẩu',
+                            hintText: _isSignUpMode ? 'Tối thiểu 6 ký tự' : 'Nhập mật khẩu',
+                            filled: true,
+                            fillColor: const Color(0xFF090D12),
+                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(11)),
+                            suffixIcon: IconButton(
+                              icon: Icon(
+                                _hideEmailPw ? Icons.visibility : Icons.visibility_off,
+                                size: 18,
+                              ),
+                              onPressed: () => setState(() => _hideEmailPw = !_hideEmailPw),
+                            ),
+                          ),
+                        ),
+                        if (_loginHintMsg.isNotEmpty) ...[
+                          const SizedBox(height: 10),
+                          Container(
+                            padding: const EdgeInsets.all(10),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF0B1815),
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(color: const Color(0xFF1D6E52)),
+                            ),
+                            child: Text(
+                              _loginHintMsg,
+                              style: const TextStyle(
+                                fontSize: 12,
+                                color: Color(0xFF6EE7B7),
+                                height: 1.35,
+                              ),
+                            ),
+                          ),
+                        ],
                         if (_error != null) ...[
-                          const SizedBox(height: 12),
+                          const SizedBox(height: 10),
                           Text(_error!, style: const TextStyle(color: Color(0xFFFCA5A5), fontSize: 12.5)),
                         ],
-                        const SizedBox(height: 16),
+                        const SizedBox(height: 14),
                         FilledButton(
                           style: FilledButton.styleFrom(
                             backgroundColor: const Color(0xFFF59E0B),
@@ -3140,15 +3369,71 @@ class _HomeShellState extends State<HomeShell> {
                             minimumSize: const Size.fromHeight(44),
                             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(11)),
                           ),
-                          onPressed: _loading ? null : _doLogin,
+                          onPressed: _loading ? null : _doEmailAuth,
                           child: Text(
-                            _loading ? 'Đang kết nối...' : 'Kết nối Firebase',
+                            _loading
+                                ? 'Đang xử lý...'
+                                : (_isSignUpMode
+                                    ? 'Tạo tài khoản & Gửi email xác minh'
+                                    : 'Đăng nhập bằng Email'),
                             style: const TextStyle(fontWeight: FontWeight.w800),
+                          ),
+                        ),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            if (!_isSignUpMode)
+                              TextButton(
+                                onPressed: _loading ? null : _doPasswordReset,
+                                child: const Text(
+                                  'Quên mật khẩu?',
+                                  style: TextStyle(fontSize: 12, color: Color(0xFF94A3B8)),
+                                ),
+                              )
+                            else
+                              const SizedBox.shrink(),
+                            if (_api.hasPendingEmailVerification)
+                              TextButton(
+                                onPressed: _loading ? null : _doResendVerify,
+                                child: const Text(
+                                  'Gửi lại xác minh',
+                                  style: TextStyle(fontSize: 12, color: Color(0xFF7DD3FC)),
+                                ),
+                              ),
+                          ],
+                        ),
+                        const Divider(color: Color(0xFF1E2836), height: 20),
+                        FilledButton.icon(
+                          style: FilledButton.styleFrom(
+                            backgroundColor: Colors.white,
+                            foregroundColor: const Color(0xFF090D12),
+                            minimumSize: const Size.fromHeight(42),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(11)),
+                          ),
+                          onPressed: _loading ? null : _doGoogleLogin,
+                          icon: const Icon(Icons.login, size: 18),
+                          label: const Text(
+                            'Đăng nhập bằng Google (1 chạm)',
+                            style: TextStyle(fontWeight: FontWeight.w800),
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            minimumSize: const Size.fromHeight(42),
+                            side: const BorderSide(color: Color(0xFF334155)),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(11)),
+                          ),
+                          onPressed: _loading ? null : _enterLocalMode,
+                          icon: const Icon(Icons.bluetooth_searching, size: 18, color: Color(0xFF7DD3FC)),
+                          label: const Text(
+                            'Vào app ngay (quét ESP32 trực tiếp)',
+                            style: TextStyle(fontWeight: FontWeight.w700, color: Color(0xFF7DD3FC)),
                           ),
                         ),
                         const SizedBox(height: 10),
                         const Text(
-                          'Cần dùng VPS riêng? Sau khi vào app, mở Cấu hình → Firebase & AI để chuyển đổi hoặc chỉnh sửa.',
+                          'Không cần token. Bạn có thể ghép đôi ESP32 trước rồi đăng nhập Email/Google sau trong Cấu hình.',
                           textAlign: TextAlign.center,
                           style: TextStyle(color: Color(0xFF64748B), fontSize: 11, height: 1.35),
                         ),
