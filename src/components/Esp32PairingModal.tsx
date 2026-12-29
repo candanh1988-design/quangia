@@ -824,24 +824,6 @@ export default function Esp32PairingModal({
                 </div>
               )}
 
-              {/* Preview of 2 default ESP32-C3 channels */}
-              <div className="rounded-[12px] border border-[#1e2836] bg-[#0b1017] p-3">
-                <p className="mb-2 text-[11px] font-semibold text-[#8b9bb0]">
-                  Sau khi nối mạng, app tự tạo sẵn 2 thiết bị ESP32-C3:
-                </p>
-                <div className="grid grid-cols-2 gap-2">
-                  {DEFAULT_CHANNELS.map((ch) => (
-                    <div
-                      key={ch.id}
-                      className="rounded-[9px] border border-[#1e2836] bg-[#090d12] px-2 py-2 text-center"
-                    >
-                      <span className="block text-[11.5px] font-bold text-white">{ch.label}</span>
-                      <span className="block font-mono text-[10px] text-[#fcd34d]">R: GPIO {ch.relayPin}</span>
-                      <span className="block font-mono text-[10px] text-[#7dd3fc]">Cảm: GPIO {ch.touchPin}</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
             </div>
           ) : step === 'wifi' ? (
             /* STEP 2: Auto-scanned WiFi list immediately after connecting board */
