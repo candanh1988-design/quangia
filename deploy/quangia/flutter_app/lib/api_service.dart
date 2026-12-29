@@ -72,10 +72,13 @@ class HardwareNodeConfig {
   bool r4Low;
   int t1Pin;
   int t2Pin;
+  int t3Pin;
   int t1Rel;
   int t2Rel;
+  int t3Rel;
   bool t1Hi;
   bool t2Hi;
+  bool t3Hi;
   int irRx;
   int irTx;
   int rfRx;
@@ -104,10 +107,13 @@ class HardwareNodeConfig {
     required this.r4Low,
     required this.t1Pin,
     required this.t2Pin,
+    this.t3Pin = 7,
     required this.t1Rel,
     required this.t2Rel,
+    this.t3Rel = 2,
     required this.t1Hi,
     required this.t2Hi,
+    this.t3Hi = true,
     required this.irRx,
     required this.irTx,
     required this.rfRx,
@@ -135,10 +141,13 @@ class HardwareNodeConfig {
         r4Low: r4Low,
         t1Pin: t1Pin,
         t2Pin: t2Pin,
+        t3Pin: t3Pin,
         t1Rel: t1Rel,
         t2Rel: t2Rel,
+        t3Rel: t3Rel,
         t1Hi: t1Hi,
         t2Hi: t2Hi,
+        t3Hi: t3Hi,
         irRx: irRx,
         irTx: irTx,
         rfRx: rfRx,
@@ -769,60 +778,135 @@ class ApiService {
   }
 
   Future<void> seedSampleHomeFirebase() async {
+    await provisionDefaultEsp32HomeFirebase(
+      createRooms: true,
+      createDevices: true,
+      seedHardware: false,
+    );
+  }
+
+  Future<void> provisionDefaultEsp32HomeFirebase({
+    String nodeId = 'esp32_c3_super_mini',
+    String board = 'ESP32-C3 Super Mini',
+    String ip = '',
+    String ssid = '',
+    bool createRooms = true,
+    bool createDevices = true,
+    bool seedHardware = true,
+  }) async {
     await _ensureUserProfileDoc();
-    final sampleRooms = [
-      ('room_khach', 'Phòng khách', 'Khách', 'sofa', '#f59e0b', 'living', 0),
-      ('room_bep', 'Nhà bếp', 'Bếp', 'chef', '#fb923c', 'kitchen', 1),
-      ('room_tam', 'Phòng tắm', 'Tắm', 'bath', '#38bdf8', 'bathroom', 2),
-      ('room_ngu', 'Phòng ngủ', 'Ngủ', 'bed', '#a78bfa', 'bedroom', 3),
-      ('room_vuon', 'Sân vườn', 'Vườn', 'garden', '#34d399', 'garden', 4),
-    ];
     final writes = <Map<String, dynamic>>[];
-    for (final r in sampleRooms) {
+
+    if (createRooms) {
+      final sampleRooms = [
+        ('room_khach', 'Phòng khách', 'Khách', 'sofa', '#f59e0b', 'living', 0),
+        ('room_bep', 'Nhà bếp', 'Bếp', 'chef', '#fb923c', 'kitchen', 1),
+        ('room_tam', 'Phòng tắm', 'Tắm', 'bath', '#38bdf8', 'bathroom', 2),
+        ('room_ngu', 'Phòng ngủ', 'Ngủ', 'bed', '#a78bfa', 'bedroom', 3),
+        ('room_vuon', 'Sân vườn', 'Vườn', 'garden', '#34d399', 'garden', 4),
+      ];
+      for (final r in sampleRooms) {
+        writes.add({
+          'update': {
+            'name': '$firestoreDatabasePath/users/$firebaseUid/rooms/${r.$1}',
+            'fields': {
+              'ownerId': {'stringValue': firebaseUid},
+              'name': {'stringValue': r.$2},
+              'short': {'stringValue': r.$3},
+              'iconKey': {'stringValue': r.$4},
+              'accent': {'stringValue': r.$5},
+              'imageKey': {'stringValue': r.$6},
+              'order': {'integerValue': r.$7.toString()},
+            },
+          },
+          'updateTransforms': [
+            {'fieldPath': 'createdAt', 'setToServerValue': 'REQUEST_TIME'},
+            {'fieldPath': 'updatedAt', 'setToServerValue': 'REQUEST_TIME'},
+          ],
+        });
+      }
+    }
+
+    if (createDevices) {
+      final sampleDevices = [
+        ('quat_phong_ngu', 'QUẠT', 'Phòng ngủ', 'fan', 'off'),
+        ('den_phong_ngu', 'ĐÈN', 'Phòng ngủ', 'light', 'off'),
+        ('den_ngu', 'ĐÈN NGỦ', 'Phòng ngủ', 'light', 'off'),
+      ];
+      for (final d in sampleDevices) {
+        writes.add({
+          'update': {
+            'name': '$firestoreDatabasePath/users/$firebaseUid/devices/${d.$1}',
+            'fields': {
+              'ownerId': {'stringValue': firebaseUid},
+              'name': {'stringValue': d.$2},
+              'room': {'stringValue': d.$3},
+              'kind': {'stringValue': d.$4},
+              'state': {'stringValue': d.$5},
+              'source': {'stringValue': 'esp32'},
+              'online': {'booleanValue': true},
+            },
+          },
+          'updateTransforms': [
+            {'fieldPath': 'createdAt', 'setToServerValue': 'REQUEST_TIME'},
+            {'fieldPath': 'updatedAt', 'setToServerValue': 'REQUEST_TIME'},
+          ],
+        });
+      }
+    }
+
+    if (seedHardware) {
+      final safeNodeId = _sanitizeId(nodeId.isEmpty ? 'esp32_c3_super_mini' : nodeId);
+      final safeBoard = (board.trim().isEmpty ? 'ESP32-C3 Super Mini' : board.trim());
+      final clippedBoard = safeBoard.length > 64 ? safeBoard.substring(0, 64) : safeBoard;
+      final safeIp = ip.trim().length > 45 ? ip.trim().substring(0, 45) : ip.trim();
+      final safeSsid = ssid.trim().length > 64 ? ssid.trim().substring(0, 64) : ssid.trim();
       writes.add({
         'update': {
-          'name': '$firestoreDatabasePath/users/$firebaseUid/rooms/${r.$1}',
+          'name': '$firestoreDatabasePath/users/$firebaseUid/hardware/$safeNodeId',
           'fields': {
             'ownerId': {'stringValue': firebaseUid},
-            'name': {'stringValue': r.$2},
-            'short': {'stringValue': r.$3},
-            'iconKey': {'stringValue': r.$4},
-            'accent': {'stringValue': r.$5},
-            'imageKey': {'stringValue': r.$6},
-            'order': {'integerValue': r.$7.toString()},
+            'board': {'stringValue': clippedBoard},
+            'connected': {'booleanValue': true},
+            'ip': {'stringValue': safeIp},
+            'ssid': {'stringValue': safeSsid},
+            'r1Pin': {'integerValue': '4'},
+            'r2Pin': {'integerValue': '5'},
+            'r3Pin': {'integerValue': '6'},
+            'r4Pin': {'integerValue': '-1'},
+            'r1Id': {'stringValue': 'quat_phong_ngu'},
+            'r2Id': {'stringValue': 'den_phong_ngu'},
+            'r3Id': {'stringValue': 'den_ngu'},
+            'r4Id': {'stringValue': 'den_san_vuon'},
+            'r1Low': {'booleanValue': true},
+            'r2Low': {'booleanValue': true},
+            'r3Low': {'booleanValue': true},
+            'r4Low': {'booleanValue': true},
+            't1Pin': {'integerValue': '20'},
+            't2Pin': {'integerValue': '21'},
+            't3Pin': {'integerValue': '7'},
+            't1Rel': {'integerValue': '0'},
+            't2Rel': {'integerValue': '1'},
+            't3Rel': {'integerValue': '2'},
+            't1Hi': {'booleanValue': true},
+            't2Hi': {'booleanValue': true},
+            't3Hi': {'booleanValue': true},
+            'irRx': {'integerValue': '0'},
+            'irTx': {'integerValue': '1'},
+            'rfRx': {'integerValue': '3'},
+            'rfTx': {'integerValue': '10'},
+            'applyRev': {'integerValue': '0'},
           },
         },
         'updateTransforms': [
-          {'fieldPath': 'createdAt', 'setToServerValue': 'REQUEST_TIME'},
           {'fieldPath': 'updatedAt', 'setToServerValue': 'REQUEST_TIME'},
         ],
       });
     }
-    final sampleDevices = [
-      ('quat_phong_ngu', 'QUẠT', 'Phòng ngủ', 'fan', 'on'),
-      ('den_phong_ngu', 'ĐÈN', 'Phòng ngủ', 'light', 'on'),
-    ];
-    for (final d in sampleDevices) {
-      writes.add({
-        'update': {
-          'name': '$firestoreDatabasePath/users/$firebaseUid/devices/${d.$1}',
-          'fields': {
-            'ownerId': {'stringValue': firebaseUid},
-            'name': {'stringValue': d.$2},
-            'room': {'stringValue': d.$3},
-            'kind': {'stringValue': d.$4},
-            'state': {'stringValue': d.$5},
-            'source': {'stringValue': 'firebase'},
-            'online': {'booleanValue': true},
-          },
-        },
-        'updateTransforms': [
-          {'fieldPath': 'createdAt', 'setToServerValue': 'REQUEST_TIME'},
-          {'fieldPath': 'updatedAt', 'setToServerValue': 'REQUEST_TIME'},
-        ],
-      });
+
+    if (writes.isNotEmpty) {
+      await _commitWrites(writes);
     }
-    await _commitWrites(writes);
   }
 
   Future<void> saveSystemSettingsFirebase({
@@ -899,7 +983,7 @@ class ApiService {
         r1Pin: _safeC3Pin(_intField(fields, 'r1Pin', 4), 4),
         r2Pin: _safeC3Pin(_intField(fields, 'r2Pin', 5), 5),
         r3Pin: _safeC3Pin(_intField(fields, 'r3Pin', 6), 6),
-        r4Pin: _safeC3Pin(_intField(fields, 'r4Pin', 7), 7),
+        r4Pin: _safeC3Pin(_intField(fields, 'r4Pin', -1), -1),
         r1Id: _sanitizeDeviceKey(
             _strField(fields, 'r1Id', 'quat_phong_ngu'), 'quat_phong_ngu'),
         r2Id: _sanitizeDeviceKey(
@@ -913,10 +997,13 @@ class ApiService {
         r4Low: _boolField(fields, 'r4Low', true),
         t1Pin: _safeC3Pin(_intField(fields, 't1Pin', 20), 20),
         t2Pin: _safeC3Pin(_intField(fields, 't2Pin', 21), 21),
+        t3Pin: _safeC3Pin(_intField(fields, 't3Pin', 7), 7),
         t1Rel: _intField(fields, 't1Rel', 0).clamp(0, 3),
         t2Rel: _intField(fields, 't2Rel', 1).clamp(0, 3),
+        t3Rel: _intField(fields, 't3Rel', 2).clamp(0, 3),
         t1Hi: _boolField(fields, 't1Hi', true),
         t2Hi: _boolField(fields, 't2Hi', true),
+        t3Hi: _boolField(fields, 't3Hi', true),
         irRx: _safeC3Pin(_intField(fields, 'irRx', 0), 0),
         irTx: _safeC3Pin(_intField(fields, 'irTx', 1), 1),
         rfRx: _safeC3Pin(_intField(fields, 'rfRx', 3), 3),
@@ -954,10 +1041,13 @@ class ApiService {
             'r4Low': {'booleanValue': node.r4Low},
             't1Pin': {'integerValue': node.t1Pin.toString()},
             't2Pin': {'integerValue': node.t2Pin.toString()},
+            't3Pin': {'integerValue': node.t3Pin.toString()},
             't1Rel': {'integerValue': node.t1Rel.toString()},
             't2Rel': {'integerValue': node.t2Rel.toString()},
+            't3Rel': {'integerValue': node.t3Rel.toString()},
             't1Hi': {'booleanValue': node.t1Hi},
             't2Hi': {'booleanValue': node.t2Hi},
+            't3Hi': {'booleanValue': node.t3Hi},
             'irRx': {'integerValue': node.irRx.toString()},
             'irTx': {'integerValue': node.irTx.toString()},
             'rfRx': {'integerValue': node.rfRx.toString()},
@@ -981,10 +1071,13 @@ class ApiService {
             'r4Low',
             't1Pin',
             't2Pin',
+            't3Pin',
             't1Rel',
             't2Rel',
+            't3Rel',
             't1Hi',
             't2Hi',
+            't3Hi',
             'irRx',
             'irTx',
             'rfRx',

@@ -61,7 +61,7 @@ import {
   type DeviceKind,
   getKindMeta,
 } from './components/DeviceIcon';
-import Esp32PairingModal from './components/Esp32PairingModal';
+import Esp32PairingModal, { type ProvisionCompletePayload } from './components/Esp32PairingModal';
 
 interface Device {
   id: string;
@@ -113,10 +113,13 @@ interface HardwareNode {
   r4Low: boolean;
   t1Pin: number;
   t2Pin: number;
+  t3Pin: number;
   t1Rel: number;
   t2Rel: number;
+  t3Rel: number;
   t1Hi: boolean;
   t2Hi: boolean;
+  t3Hi: boolean;
   irRx: number;
   irTx: number;
   rfRx: number;
@@ -134,6 +137,7 @@ function sanitizeDeviceKey(raw: string, fallback: string): string {
 function getSafeC3PinLabel(gpio: number): string {
   if (gpio === -1) return 'Tắt (Không dùng)';
   if (gpio === 2) return 'GPIO 2 (Strapping - hạn chế)';
+  if (gpio === 7) return 'GPIO 7 (TTP223 #3 mặc định)';
   if (gpio === 20) return 'GPIO 20 (TTP223 #1 / U0RX)';
   if (gpio === 21) return 'GPIO 21 (TTP223 #2 / U0TX)';
   return `GPIO ${gpio}`;
@@ -221,8 +225,8 @@ const SAMPLE_DEVICES: Device[] = [
     name: 'QUẠT',
     room: 'Phòng ngủ',
     kind: 'fan',
-    state: 'on',
-    source: 'firebase',
+    state: 'off',
+    source: 'esp32',
     online: true,
   },
   {
@@ -230,8 +234,17 @@ const SAMPLE_DEVICES: Device[] = [
     name: 'ĐÈN',
     room: 'Phòng ngủ',
     kind: 'light',
-    state: 'on',
-    source: 'firebase',
+    state: 'off',
+    source: 'esp32',
+    online: true,
+  },
+  {
+    id: 'den_ngu',
+    name: 'ĐÈN NGỦ',
+    room: 'Phòng ngủ',
+    kind: 'light',
+    state: 'off',
+    source: 'esp32',
     online: true,
   },
 ];
@@ -310,6 +323,8 @@ export default function App() {
 
   // Real-time Firestore collections
   const [devices, setDevices] = useState<Device[]>([]);
+  const [devicesLoaded, setDevicesLoaded] = useState(false);
+  const [onboardingBypassed, setOnboardingBypassed] = useState(false);
   const [roomConfigs, setRoomConfigs] = useState<RoomConfig[]>([]);
   const [selectedRoom, setSelectedRoom] = useState<string>('Tất cả');
   const [lastUpdated, setLastUpdated] = useState<string>(() => formatClock(new Date()));
@@ -387,6 +402,8 @@ export default function App() {
       if (!nextUser) {
         setProfileReady(false);
         setDevices([]);
+        setDevicesLoaded(false);
+        setOnboardingBypassed(false);
         setRoomConfigs([]);
         setHardwareNodes([]);
         setHwDraft(null);
@@ -513,6 +530,7 @@ export default function App() {
           })
           .sort((a, b) => a.name.localeCompare(b.name, 'vi'));
         setDevices(list);
+        setDevicesLoaded(true);
         setLastUpdated(formatClock(new Date()));
       },
       (err) => {
@@ -574,7 +592,7 @@ export default function App() {
             r1Pin: toPin(raw.r1Pin, 4),
             r2Pin: toPin(raw.r2Pin, 5),
             r3Pin: toPin(raw.r3Pin, 6),
-            r4Pin: toPin(raw.r4Pin, 7),
+            r4Pin: toPin(raw.r4Pin, -1),
             r1Id: sanitizeDeviceKey(String(raw.r1Id || 'quat_phong_ngu'), 'quat_phong_ngu'),
             r2Id: sanitizeDeviceKey(String(raw.r2Id || 'den_phong_ngu'), 'den_phong_ngu'),
             r3Id: sanitizeDeviceKey(String(raw.r3Id || 'den_ngu'), 'den_ngu'),
@@ -585,10 +603,13 @@ export default function App() {
             r4Low: raw.r4Low !== false,
             t1Pin: toPin(raw.t1Pin, 20),
             t2Pin: toPin(raw.t2Pin, 21),
+            t3Pin: toPin(raw.t3Pin, 7),
             t1Rel: toRelIdx(raw.t1Rel, 0),
             t2Rel: toRelIdx(raw.t2Rel, 1),
+            t3Rel: toRelIdx(raw.t3Rel, 2),
             t1Hi: raw.t1Hi !== false,
             t2Hi: raw.t2Hi !== false,
+            t3Hi: raw.t3Hi !== false,
             irRx: toPin(raw.irRx, 0),
             irTx: toPin(raw.irTx, 1),
             rfRx: toPin(raw.rfRx, 3),
@@ -729,7 +750,7 @@ export default function App() {
           room: d.room,
           kind: d.kind,
           state: d.state,
-          source: 'firebase',
+          source: d.source,
           online: true,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
@@ -746,6 +767,127 @@ export default function App() {
     } finally {
       setSeedingSample(false);
     }
+  };
+
+  const handleProvisionComplete = async (info: ProvisionCompletePayload) => {
+    if (!user) return;
+    const uid = user.uid;
+    const nodeId = sanitizeNodeId(info.nodeId || 'esp32_c3_super_mini');
+    const batch = writeBatch(db);
+
+    if (roomConfigs.length === 0) {
+      for (const r of SAMPLE_ROOMS) {
+        batch.set(doc(db, 'users', uid, 'rooms', r.docId), {
+          ownerId: uid,
+          name: r.id,
+          short: r.short,
+          iconKey: r.iconKey,
+          accent: r.accent,
+          imageKey: r.imageKey,
+          order: r.order,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+    }
+
+    if (devices.length === 0) {
+      for (const d of SAMPLE_DEVICES) {
+        batch.set(doc(db, 'users', uid, 'devices', d.id), {
+          ownerId: uid,
+          name: d.name,
+          room: d.room,
+          kind: d.kind,
+          state: 'off',
+          source: 'esp32',
+          online: true,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+    }
+
+    const hwRef = doc(db, 'users', uid, 'hardware', nodeId);
+    const hwSnap = await getDoc(hwRef);
+    const baseHw = {
+      ownerId: uid,
+      board: (info.board || 'ESP32-C3 Super Mini').slice(0, 64),
+      connected: true,
+      ip: (info.ip || '').slice(0, 45),
+      ssid: (info.ssid || '').slice(0, 64),
+      r1Pin: 4,
+      r2Pin: 5,
+      r3Pin: 6,
+      r4Pin: -1,
+      r1Id: 'quat_phong_ngu',
+      r2Id: 'den_phong_ngu',
+      r3Id: 'den_ngu',
+      r4Id: 'den_san_vuon',
+      r1Low: true,
+      r2Low: true,
+      r3Low: true,
+      r4Low: true,
+      t1Pin: 20,
+      t2Pin: 21,
+      t3Pin: 7,
+      t1Rel: 0,
+      t2Rel: 1,
+      t3Rel: 2,
+      t1Hi: true,
+      t2Hi: true,
+      t3Hi: true,
+      irRx: 0,
+      irTx: 1,
+      rfRx: 3,
+      rfTx: 10,
+      applyRev: hwSnap.exists()
+        ? Math.min(Number(hwSnap.data().applyRev || 0) + 1, 10000000)
+        : 1,
+      updatedAt: serverTimestamp(),
+    };
+    if (hwSnap.exists()) {
+      batch.update(hwRef, {
+        board: baseHw.board,
+        connected: baseHw.connected,
+        ip: baseHw.ip,
+        ssid: baseHw.ssid,
+        r1Pin: baseHw.r1Pin,
+        r2Pin: baseHw.r2Pin,
+        r3Pin: baseHw.r3Pin,
+        r4Pin: baseHw.r4Pin,
+        r1Id: baseHw.r1Id,
+        r2Id: baseHw.r2Id,
+        r3Id: baseHw.r3Id,
+        r4Id: baseHw.r4Id,
+        r1Low: baseHw.r1Low,
+        r2Low: baseHw.r2Low,
+        r3Low: baseHw.r3Low,
+        r4Low: baseHw.r4Low,
+        t1Pin: baseHw.t1Pin,
+        t2Pin: baseHw.t2Pin,
+        t3Pin: baseHw.t3Pin,
+        t1Rel: baseHw.t1Rel,
+        t2Rel: baseHw.t2Rel,
+        t3Rel: baseHw.t3Rel,
+        t1Hi: baseHw.t1Hi,
+        t2Hi: baseHw.t2Hi,
+        t3Hi: baseHw.t3Hi,
+        irRx: baseHw.irRx,
+        irTx: baseHw.irTx,
+        rfRx: baseHw.rfRx,
+        rfTx: baseHw.rfTx,
+        applyRev: baseHw.applyRev,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      batch.set(hwRef, baseHw);
+    }
+
+    await batch.commit();
+    setSelectedRoom('Phòng ngủ');
+    setOnboardingBypassed(true);
+    setShowPairModal(false);
+    setLastUpdated(formatClock(new Date()));
   };
 
   const handleRefresh = async () => {
@@ -921,6 +1063,7 @@ export default function App() {
       { pin: draft.r4Pin, label: 'Kênh 4' },
       { pin: draft.t1Pin, label: 'Nút cảm ứng 1' },
       { pin: draft.t2Pin, label: 'Nút cảm ứng 2' },
+      { pin: draft.t3Pin, label: 'Nút cảm ứng 3' },
       { pin: draft.irRx, label: 'Thu IR' },
       { pin: draft.irTx, label: 'Phát IR' },
       { pin: draft.rfRx, label: 'Thu RF 433' },
@@ -987,10 +1130,13 @@ export default function App() {
         r4Low: hwDraft.r4Low,
         t1Pin: hwDraft.t1Pin,
         t2Pin: hwDraft.t2Pin,
+        t3Pin: hwDraft.t3Pin,
         t1Rel: hwDraft.t1Rel,
         t2Rel: hwDraft.t2Rel,
+        t3Rel: hwDraft.t3Rel,
         t1Hi: hwDraft.t1Hi,
         t2Hi: hwDraft.t2Hi,
+        t3Hi: hwDraft.t3Hi,
         irRx: hwDraft.irRx,
         irTx: hwDraft.irTx,
         rfRx: hwDraft.rfRx,
@@ -1230,6 +1376,31 @@ export default function App() {
           </button>
         </div>
       </div>
+    );
+  }
+
+  // Show loading spinner while initial Firestore device list loads
+  if (!profileReady || !devicesLoaded) {
+    return (
+      <div className="flex min-h-screen flex-col items-center justify-center gap-3 bg-[#070a0f] text-[#eef2f6]">
+        <div className="h-8 w-8 animate-spin rounded-full border-2 border-[#f59e0b] border-t-transparent" />
+        <p className="text-xs text-[#8b9bb0]">Đang kiểm tra thiết bị...</p>
+      </div>
+    );
+  }
+
+  // Mandatory continuous Bluetooth scan & Wi-Fi setup gate when app has zero devices
+  if (devices.length === 0 && !onboardingBypassed) {
+    return (
+      <Esp32PairingModal
+        open
+        mode="onboarding"
+        uid={user.uid}
+        refreshToken={user.refreshToken}
+        hasHardwareOnline={connectedHardwareNodes.length > 0}
+        onSignOut={handleSignOut}
+        onProvisionComplete={handleProvisionComplete}
+      />
     );
   }
 
@@ -2348,6 +2519,7 @@ export default function App() {
                       if (hwDraft.r4Pin === pin) roles.push('Kênh 4');
                       if (hwDraft.t1Pin === pin) roles.push('Nút 1');
                       if (hwDraft.t2Pin === pin) roles.push('Nút 2');
+                      if (hwDraft.t3Pin === pin) roles.push('Nút 3');
                       if (hwDraft.irRx === pin) roles.push('IR Thu');
                       if (hwDraft.irTx === pin) roles.push('IR Phát');
                       if (hwDraft.rfRx === pin) roles.push('RF Thu');
@@ -2452,12 +2624,13 @@ export default function App() {
                   </datalist>
                 </div>
 
-                {/* Section 2: 2 Touch buttons */}
+                {/* Section 2: 3 Touch buttons */}
                 <div className="space-y-2">
-                  <p className="text-xs font-bold text-[#f59e0b]">2. 2 Nút cảm ứng TTP223 / Cảm biến Radar</p>
+                  <p className="text-xs font-bold text-[#f59e0b]">2. 3 Nút cảm ứng TTP223 / Cảm biến Radar</p>
                   {[
                     { idx: 1, pinKey: 't1Pin' as const, relKey: 't1Rel' as const, hiKey: 't1Hi' as const },
                     { idx: 2, pinKey: 't2Pin' as const, relKey: 't2Rel' as const, hiKey: 't2Hi' as const },
+                    { idx: 3, pinKey: 't3Pin' as const, relKey: 't3Rel' as const, hiKey: 't3Hi' as const },
                   ].map((tb) => (
                     <div key={tb.idx} className="rounded-[11px] border border-[#1e2836] bg-[#0b1017] p-2.5">
                       <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
@@ -2571,17 +2744,20 @@ export default function App() {
                               r1Pin: 4,
                               r2Pin: 5,
                               r3Pin: 6,
-                              r4Pin: 7,
+                              r4Pin: -1,
                               r1Low: true,
                               r2Low: true,
                               r3Low: true,
                               r4Low: true,
                               t1Pin: 20,
                               t2Pin: 21,
+                              t3Pin: 7,
                               t1Rel: 0,
                               t2Rel: 1,
+                              t3Rel: 2,
                               t1Hi: true,
                               t2Hi: true,
+                              t3Hi: true,
                               irRx: 0,
                               irTx: 1,
                               rfRx: 3,
@@ -2767,8 +2943,10 @@ export default function App() {
       <Esp32PairingModal
         open={showPairModal}
         onClose={() => setShowPairModal(false)}
+        onProvisionComplete={handleProvisionComplete}
         uid={user.uid}
         refreshToken={user.refreshToken}
+        hasHardwareOnline={connectedHardwareNodes.length > 0}
       />
     </div>
   );

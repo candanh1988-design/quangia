@@ -210,10 +210,11 @@ class _HomeShellState extends State<HomeShell> {
   final ApiService _api = ApiService();
   bool _booting = true;
   bool _loggedIn = false;
+  bool _devicesLoaded = false;
+  bool _onboardingBypassed = false;
   bool _loading = false;
   bool _seedingSample = false;
   bool _tuyaConnected = false;
-  String _loginMode = 'firebase';
   String? _error;
   String _lastUpdated = _formatClock(DateTime.now());
 
@@ -223,8 +224,6 @@ class _HomeShellState extends State<HomeShell> {
   List<HardwareNodeConfig> _hardwareNodes = [];
 
   final _fbTokenCtrl = TextEditingController();
-  final _urlCtrl = TextEditingController();
-  final _pwCtrl = TextEditingController();
 
   @override
   void initState() {
@@ -235,8 +234,6 @@ class _HomeShellState extends State<HomeShell> {
   @override
   void dispose() {
     _fbTokenCtrl.dispose();
-    _urlCtrl.dispose();
-    _pwCtrl.dispose();
     super.dispose();
   }
 
@@ -247,7 +244,6 @@ class _HomeShellState extends State<HomeShell> {
 
   Future<void> _init() async {
     await _api.loadConfig();
-    _loginMode = _api.connectionMode;
     if (!_api.isFirebaseMode) {
       final savedRooms = await _api.loadRoomsJson();
       if (savedRooms != null && savedRooms.isNotEmpty) {
@@ -265,7 +261,6 @@ class _HomeShellState extends State<HomeShell> {
     } else {
       _customRooms = [];
     }
-    _urlCtrl.text = _api.baseUrl;
     if (_api.hasSavedSession) {
       await _refresh(silent: true);
     }
@@ -304,6 +299,7 @@ class _HomeShellState extends State<HomeShell> {
         }
         _tuyaConnected = tuya;
         _loggedIn = true;
+        _devicesLoaded = true;
         _error = null;
         _lastUpdated = _formatClock(DateTime.now());
       });
@@ -339,19 +335,8 @@ class _HomeShellState extends State<HomeShell> {
       _error = null;
     });
     try {
-      if (_loginMode == 'firebase') {
-        await _api.loginWithFirebaseToken(_fbTokenCtrl.text);
-        _fbTokenCtrl.clear();
-        await _refresh();
-        return;
-      }
-      await _api.saveBaseUrl(_urlCtrl.text);
-      final ok = await _api.login(_pwCtrl.text);
-      if (!ok) {
-        setState(() => _error = 'Sai mật khẩu hoặc không đúng địa chỉ VPS.');
-        return;
-      }
-      _pwCtrl.clear();
+      await _api.loginWithFirebaseToken(_fbTokenCtrl.text);
+      _fbTokenCtrl.clear();
       await _refresh();
     } catch (e) {
       setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
@@ -417,6 +402,32 @@ class _HomeShellState extends State<HomeShell> {
     );
   }
 
+  Future<void> _handleProvisionComplete({
+    required String nodeId,
+    required String board,
+    required String ip,
+    required String ssid,
+  }) async {
+    if (_api.isFirebaseMode) {
+      await _api.provisionDefaultEsp32HomeFirebase(
+        nodeId: nodeId,
+        board: board,
+        ip: ip,
+        ssid: ssid,
+        createRooms: _customRooms.isEmpty,
+        createDevices: _devices.isEmpty,
+        seedHardware: true,
+      );
+      await _refresh(silent: true);
+    }
+    if (!mounted) return;
+    setState(() {
+      _selectedRoom = 'Phòng ngủ';
+      _onboardingBypassed = true;
+    });
+    _showSnack('Đã kết nối mạch và khởi tạo 3 thiết bị mặc định (QUẠT, ĐÈN, ĐÈN NGỦ).');
+  }
+
   Future<void> _openBlePairingSheet() async {
     await showModalBottomSheet(
       context: context,
@@ -426,6 +437,7 @@ class _HomeShellState extends State<HomeShell> {
         pairBundle: _api.pairBundle,
         uid: _api.firebaseUid,
         isFirebaseMode: _api.isFirebaseMode,
+        onProvisionComplete: _handleProvisionComplete,
       ),
     );
     if (_api.isFirebaseMode) {
@@ -1045,10 +1057,15 @@ class _HomeShellState extends State<HomeShell> {
 
   Future<void> _openSettingsSheet({String initialTab = 'general'}) async {
     final vpsCtrl = TextEditingController(text: _api.baseUrl);
+    final vpsPwCtrl = TextEditingController();
+    final fbSwitchTokenCtrl = TextEditingController();
     final aiUrlCtrl = TextEditingController(text: _api.aiServerUrl);
     final apiKeyCtrl = TextEditingController(text: _api.assistantApiKey);
     final nodeCtrl = TextEditingController(text: _api.nodeId);
+    String modeDraft = _api.isFirebaseMode ? 'firebase' : 'vps';
     bool hideKey = true;
+    bool switchingMode = false;
+    String modeError = '';
     String testStatus = '';
     bool testing = false;
 
@@ -1066,6 +1083,7 @@ class _HomeShellState extends State<HomeShell> {
     String gpioLabel(int p) {
       if (p == -1) return 'Tắt (Không dùng)';
       if (p == 2) return 'GPIO 2 (Strapping)';
+      if (p == 7) return 'GPIO 7 (TTP223 #3)';
       if (p == 20) return 'GPIO 20 (TTP223 #1)';
       if (p == 21) return 'GPIO 21 (TTP223 #2)';
       return 'GPIO $p';
@@ -1080,6 +1098,7 @@ class _HomeShellState extends State<HomeShell> {
         (d.r4Pin, 'Kênh 4'),
         (d.t1Pin, 'Nút 1'),
         (d.t2Pin, 'Nút 2'),
+        (d.t3Pin, 'Nút 3'),
         (d.irRx, 'Thu IR'),
         (d.irTx, 'Phát IR'),
         (d.rfRx, 'Thu RF 433'),
@@ -1572,6 +1591,7 @@ class _HomeShellState extends State<HomeShell> {
                                   if (d.r4Pin == pin) 'Kênh 4',
                                   if (d.t1Pin == pin) 'Nút 1',
                                   if (d.t2Pin == pin) 'Nút 2',
+                                  if (d.t3Pin == pin) 'Nút 3',
                                   if (d.irRx == pin) 'IR Thu',
                                   if (d.irTx == pin) 'IR Phát',
                                   if (d.rfRx == pin) 'RF Thu',
@@ -1740,15 +1760,15 @@ class _HomeShellState extends State<HomeShell> {
                       }),
                       const SizedBox(height: 6),
                       const Text(
-                        '2. 2 Nút cảm ứng TTP223 / Cảm biến Radar',
+                        '2. 3 Nút cảm ứng TTP223 / Cảm biến Radar',
                         style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFFF59E0B)),
                       ),
                       const SizedBox(height: 6),
-                      ...[1, 2].map((tb) {
+                      ...[1, 2, 3].map((tb) {
                         final d = hwDraft!;
-                        final pinVal = tb == 1 ? d.t1Pin : d.t2Pin;
-                        final relVal = tb == 1 ? d.t1Rel : d.t2Rel;
-                        final hiVal = tb == 1 ? d.t1Hi : d.t2Hi;
+                        final pinVal = tb == 1 ? d.t1Pin : (tb == 2 ? d.t2Pin : d.t3Pin);
+                        final relVal = tb == 1 ? d.t1Rel : (tb == 2 ? d.t2Rel : d.t3Rel);
+                        final hiVal = tb == 1 ? d.t1Hi : (tb == 2 ? d.t2Hi : d.t3Hi);
                         return Container(
                           margin: const EdgeInsets.only(bottom: 8),
                           padding: const EdgeInsets.all(10),
@@ -1782,6 +1802,7 @@ class _HomeShellState extends State<HomeShell> {
                                         setLocal(() {
                                           if (tb == 1) d.t1Pin = v;
                                           if (tb == 2) d.t2Pin = v;
+                                          if (tb == 3) d.t3Pin = v;
                                           hwError = '';
                                           hwSuccess = '';
                                         });
@@ -1809,6 +1830,7 @@ class _HomeShellState extends State<HomeShell> {
                                         setLocal(() {
                                           if (tb == 1) d.t1Rel = v;
                                           if (tb == 2) d.t2Rel = v;
+                                          if (tb == 3) d.t3Rel = v;
                                           hwSuccess = '';
                                         });
                                       },
@@ -1834,6 +1856,7 @@ class _HomeShellState extends State<HomeShell> {
                                   setLocal(() {
                                     if (tb == 1) d.t1Hi = v;
                                     if (tb == 2) d.t2Hi = v;
+                                    if (tb == 3) d.t3Hi = v;
                                     hwSuccess = '';
                                   });
                                 },
@@ -1954,17 +1977,20 @@ class _HomeShellState extends State<HomeShell> {
                                         ..r1Pin = 4
                                         ..r2Pin = 5
                                         ..r3Pin = 6
-                                        ..r4Pin = 7
+                                        ..r4Pin = -1
                                         ..r1Low = true
                                         ..r2Low = true
                                         ..r3Low = true
                                         ..r4Low = true
                                         ..t1Pin = 20
                                         ..t2Pin = 21
+                                        ..t3Pin = 7
                                         ..t1Rel = 0
                                         ..t2Rel = 1
+                                        ..t3Rel = 2
                                         ..t1Hi = true
                                         ..t2Hi = true
+                                        ..t3Hi = true
                                         ..irRx = 0
                                         ..irTx = 1
                                         ..rfRx = 3
@@ -2024,9 +2050,163 @@ class _HomeShellState extends State<HomeShell> {
                     ],
 
                     if (tab == 'ai') ...[
-                      if (_api.isFirebaseMode) ...[
+                      Container(
+                        padding: const EdgeInsets.all(4),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF090D12),
+                          borderRadius: BorderRadius.circular(11),
+                          border: Border.all(color: const Color(0xFF1E2836)),
+                        ),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: InkWell(
+                                onTap: () => setLocal(() {
+                                  modeDraft = 'firebase';
+                                  modeError = '';
+                                  testStatus = '';
+                                }),
+                                borderRadius: BorderRadius.circular(8),
+                                child: Container(
+                                  height: 34,
+                                  alignment: Alignment.center,
+                                  decoration: BoxDecoration(
+                                    color: modeDraft == 'firebase'
+                                        ? const Color(0xFFF59E0B)
+                                        : Colors.transparent,
+                                    borderRadius: BorderRadius.circular(8),
+                                  ),
+                                  child: Text(
+                                    'Firebase (Mặc định)',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w700,
+                                      color: modeDraft == 'firebase'
+                                          ? const Color(0xFF090D12)
+                                          : const Color(0xFF8B9BB0),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                            Expanded(
+                              child: InkWell(
+                                onTap: () => setLocal(() {
+                                  modeDraft = 'vps';
+                                  modeError = '';
+                                  testStatus = '';
+                                }),
+                                borderRadius: BorderRadius.circular(8),
+                                child: Container(
+                                  height: 34,
+                                  alignment: Alignment.center,
+                                  decoration: BoxDecoration(
+                                    color: modeDraft == 'vps'
+                                        ? const Color(0xFFF59E0B)
+                                        : Colors.transparent,
+                                    borderRadius: BorderRadius.circular(8),
+                                  ),
+                                  child: Text(
+                                    'VPS riêng',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w700,
+                                      color: modeDraft == 'vps'
+                                          ? const Color(0xFF090D12)
+                                          : const Color(0xFF8B9BB0),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      if (modeDraft == 'firebase' && !_api.isFirebaseMode) ...[
                         const Text(
-                          'Ứng dụng đang đồng bộ trực tiếp qua Firebase Cloud Firestore (không cần VPS).',
+                          'Chuyển ứng dụng về kết nối mặc định qua Firebase Cloud Firestore.',
+                          style: TextStyle(fontSize: 12, color: Color(0xFF8B9BB0)),
+                        ),
+                        const SizedBox(height: 10),
+                        if (_api.firebaseRefreshToken.isEmpty) ...[
+                          TextField(
+                            controller: fbSwitchTokenCtrl,
+                            obscureText: true,
+                            decoration: const InputDecoration(
+                              labelText: 'Token kết nối Firebase',
+                              hintText: 'Dán token từ bản Web',
+                              border: OutlineInputBorder(),
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                        ] else ...[
+                          Container(
+                            padding: const EdgeInsets.all(10),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF0B1815),
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(color: const Color(0xFF1D6E52)),
+                            ),
+                            child: const Text(
+                              'Đã có phiên Firebase lưu sẵn. Bấm nút bên dưới để chuyển lại ngay.',
+                              style: TextStyle(fontSize: 12, color: Color(0xFF6EE7B7)),
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                        ],
+                        if (modeError.isNotEmpty) ...[
+                          Text(
+                            modeError,
+                            style: const TextStyle(fontSize: 12, color: Color(0xFFFCA5A5)),
+                          ),
+                          const SizedBox(height: 8),
+                        ],
+                        FilledButton(
+                          style: FilledButton.styleFrom(
+                            backgroundColor: const Color(0xFFF59E0B),
+                            foregroundColor: const Color(0xFF090D12),
+                            minimumSize: const Size.fromHeight(42),
+                          ),
+                          onPressed: switchingMode
+                              ? null
+                              : () async {
+                                  setLocal(() {
+                                    switchingMode = true;
+                                    modeError = '';
+                                  });
+                                  try {
+                                    if (_api.firebaseRefreshToken.isNotEmpty &&
+                                        fbSwitchTokenCtrl.text.trim().isEmpty) {
+                                      await _api.setConnectionMode('firebase');
+                                    } else {
+                                      await _api.loginWithFirebaseToken(
+                                          fbSwitchTokenCtrl.text);
+                                    }
+                                    await _refresh();
+                                    if (ctx.mounted) Navigator.pop(ctx);
+                                    _showSnack('Đã chuyển sang chế độ Firebase.');
+                                  } catch (e) {
+                                    if (ctx.mounted) {
+                                      setLocal(() {
+                                        switchingMode = false;
+                                        modeError = e
+                                            .toString()
+                                            .replaceFirst('Exception: ', '');
+                                      });
+                                    }
+                                  }
+                                },
+                          child: Text(
+                            switchingMode
+                                ? 'Đang kết nối...'
+                                : 'Chuyển & Kết nối Firebase',
+                            style: const TextStyle(fontWeight: FontWeight.w800),
+                          ),
+                        ),
+                      ] else if (modeDraft == 'firebase') ...[
+                        const Text(
+                          'Ứng dụng đang đồng bộ trực tiếp qua Firebase Cloud Firestore (mặc định, không cần VPS).',
                           style: TextStyle(fontSize: 12, color: Color(0xFF8B9BB0)),
                         ),
                         const SizedBox(height: 8),
@@ -2133,7 +2313,7 @@ class _HomeShellState extends State<HomeShell> {
                         ),
                       ] else ...[
                         const Text(
-                          'Chế độ VPS cũ: cả APK và AI (Xiaozhi) kết nối qua VPS trung tâm.',
+                          'Chế độ VPS riêng: kết nối & chỉnh sửa địa chỉ VPS khi cần. Mặc định ứng dụng dùng Firebase.',
                           style: TextStyle(fontSize: 12, color: Color(0xFF8B9BB0)),
                         ),
                         const SizedBox(height: 12),
@@ -2146,6 +2326,15 @@ class _HomeShellState extends State<HomeShell> {
                             border: OutlineInputBorder(),
                           ),
                           onChanged: (_) => setLocal(() {}),
+                        ),
+                        const SizedBox(height: 10),
+                        TextField(
+                          controller: vpsPwCtrl,
+                          obscureText: true,
+                          decoration: const InputDecoration(
+                            labelText: 'Mật khẩu VPS (cần khi đăng nhập / chuyển sang VPS)',
+                            border: OutlineInputBorder(),
+                          ),
                         ),
                         const SizedBox(height: 10),
                         TextField(
@@ -2170,14 +2359,23 @@ class _HomeShellState extends State<HomeShell> {
                             ),
                           ),
                         ),
-                        const SizedBox(height: 12),
-                        const Text(
-                          'Endpoint để dán vào Xiaozhi / AI Tool (kèm header X-Api-Key):',
-                          style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: Color(0xFF9FB0C3)),
-                        ),
-                        endpointTile('GET Trạng thái thiết bị', statusUrl),
-                        endpointTile('POST Bật/tắt thiết bị', setUrl),
-                        endpointTile('POST Gửi lệnh IR/RF ESP32-S3', hwUrl),
+                        if (!_api.isFirebaseMode) ...[
+                          const SizedBox(height: 12),
+                          const Text(
+                            'Endpoint để dán vào Xiaozhi / AI Tool (kèm header X-Api-Key):',
+                            style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: Color(0xFF9FB0C3)),
+                          ),
+                          endpointTile('GET Trạng thái thiết bị', statusUrl),
+                          endpointTile('POST Bật/tắt thiết bị', setUrl),
+                          endpointTile('POST Gửi lệnh IR/RF ESP32-S3', hwUrl),
+                        ],
+                        if (modeError.isNotEmpty) ...[
+                          const SizedBox(height: 10),
+                          Text(
+                            modeError,
+                            style: const TextStyle(fontSize: 12, color: Color(0xFFFCA5A5)),
+                          ),
+                        ],
                         if (testStatus.isNotEmpty) ...[
                           const SizedBox(height: 10),
                           Text(
@@ -2195,22 +2393,32 @@ class _HomeShellState extends State<HomeShell> {
                           children: [
                             Expanded(
                               child: OutlinedButton(
-                                onPressed: testing
+                                onPressed: testing || switchingMode
                                     ? null
                                     : () async {
+                                        await _api.saveBaseUrl(vpsCtrl.text);
+                                        await _api.saveAiConfig(
+                                            aiUrlCtrl.text, apiKeyCtrl.text);
+                                        if (_api.isFirebaseMode) {
+                                          if (ctx.mounted) Navigator.pop(ctx);
+                                          _showSnack('Đã lưu địa chỉ VPS (vẫn giữ Firebase).');
+                                          return;
+                                        }
                                         setLocal(() {
                                           testing = true;
                                           testStatus = 'Đang kiểm tra...';
                                         });
-                                        await _api.saveBaseUrl(vpsCtrl.text);
-                                        await _api.saveAiConfig(aiUrlCtrl.text, apiKeyCtrl.text);
-                                        final msg = await _api.testAssistantApi().catchError((e) => 'Lỗi: $e');
+                                        final msg = await _api
+                                            .testAssistantApi()
+                                            .catchError((e) => 'Lỗi: $e');
                                         setLocal(() {
                                           testing = false;
                                           testStatus = msg;
                                         });
                                       },
-                                child: Text(testing ? 'Đang thử...' : 'Test API AI'),
+                                child: Text(_api.isFirebaseMode
+                                    ? 'Chỉ lưu VPS'
+                                    : (testing ? 'Đang thử...' : 'Test API AI')),
                               ),
                             ),
                             const SizedBox(width: 10),
@@ -2220,14 +2428,57 @@ class _HomeShellState extends State<HomeShell> {
                                   backgroundColor: const Color(0xFFF59E0B),
                                   foregroundColor: const Color(0xFF090D12),
                                 ),
-                                onPressed: () async {
-                                  await _api.saveBaseUrl(vpsCtrl.text);
-                                  await _api.saveAiConfig(aiUrlCtrl.text, apiKeyCtrl.text);
-                                  _urlCtrl.text = _api.baseUrl;
-                                  if (ctx.mounted) Navigator.pop(ctx);
-                                  _showSnack('Đã lưu cấu hình VPS & API AI.');
-                                },
-                                child: const Text('Lưu cấu hình', style: TextStyle(fontWeight: FontWeight.w700)),
+                                onPressed: switchingMode
+                                    ? null
+                                    : () async {
+                                        setLocal(() {
+                                          switchingMode = true;
+                                          modeError = '';
+                                        });
+                                        try {
+                                          await _api.saveBaseUrl(vpsCtrl.text);
+                                          await _api.saveAiConfig(
+                                              aiUrlCtrl.text, apiKeyCtrl.text);
+                                          if (vpsPwCtrl.text.isNotEmpty ||
+                                              _api.isFirebaseMode) {
+                                            final ok =
+                                                await _api.login(vpsPwCtrl.text);
+                                            if (!ok) {
+                                              if (ctx.mounted) {
+                                                setLocal(() {
+                                                  switchingMode = false;
+                                                  modeError =
+                                                      'Sai mật khẩu hoặc không đúng địa chỉ VPS.';
+                                                });
+                                              }
+                                              return;
+                                            }
+                                            await _refresh();
+                                          }
+                                          if (ctx.mounted) Navigator.pop(ctx);
+                                          _showSnack(
+                                              'Đã lưu & kết nối chế độ VPS riêng.');
+                                        } catch (e) {
+                                          if (ctx.mounted) {
+                                            setLocal(() {
+                                              switchingMode = false;
+                                              modeError = e
+                                                  .toString()
+                                                  .replaceFirst('Exception: ', '');
+                                            });
+                                          }
+                                        }
+                                      },
+                                child: Text(
+                                  switchingMode
+                                      ? 'Đang nối...'
+                                      : (_api.isFirebaseMode ||
+                                              vpsPwCtrl.text.isNotEmpty
+                                          ? 'Lưu & Kết nối VPS'
+                                          : 'Lưu cấu hình'),
+                                  style: const TextStyle(
+                                      fontWeight: FontWeight.w700),
+                                ),
                               ),
                             ),
                           ],
@@ -2427,7 +2678,7 @@ class _HomeShellState extends State<HomeShell> {
                                   ),
                                   SizedBox(height: 2),
                                   Text(
-                                    'Điều khiển qua Firebase hoặc VPS riêng',
+                                    'Kết nối mặc định qua Firebase Cloud',
                                     style: TextStyle(color: Color(0xFF8B9BB0), fontSize: 12),
                                   ),
                                 ],
@@ -2436,118 +2687,22 @@ class _HomeShellState extends State<HomeShell> {
                           ],
                         ),
                         const SizedBox(height: 16),
-                        Container(
-                          padding: const EdgeInsets.all(4),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFF090D12),
-                            borderRadius: BorderRadius.circular(11),
-                            border: Border.all(color: const Color(0xFF1E2836)),
-                          ),
-                          child: Row(
-                            children: [
-                              Expanded(
-                                child: InkWell(
-                                  onTap: () => setState(() {
-                                    _loginMode = 'firebase';
-                                    _error = null;
-                                  }),
-                                  borderRadius: BorderRadius.circular(8),
-                                  child: Container(
-                                    height: 34,
-                                    alignment: Alignment.center,
-                                    decoration: BoxDecoration(
-                                      color: _loginMode == 'firebase'
-                                          ? const Color(0xFFF59E0B)
-                                          : Colors.transparent,
-                                      borderRadius: BorderRadius.circular(8),
-                                    ),
-                                    child: Text(
-                                      'Firebase (Không VPS)',
-                                      style: TextStyle(
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.w700,
-                                        color: _loginMode == 'firebase'
-                                            ? const Color(0xFF090D12)
-                                            : const Color(0xFF8B9BB0),
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                              Expanded(
-                                child: InkWell(
-                                  onTap: () => setState(() {
-                                    _loginMode = 'vps';
-                                    _error = null;
-                                  }),
-                                  borderRadius: BorderRadius.circular(8),
-                                  child: Container(
-                                    height: 34,
-                                    alignment: Alignment.center,
-                                    decoration: BoxDecoration(
-                                      color: _loginMode == 'vps'
-                                          ? const Color(0xFFF59E0B)
-                                          : Colors.transparent,
-                                      borderRadius: BorderRadius.circular(8),
-                                    ),
-                                    child: Text(
-                                      'VPS riêng',
-                                      style: TextStyle(
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.w700,
-                                        color: _loginMode == 'vps'
-                                            ? const Color(0xFF090D12)
-                                            : const Color(0xFF8B9BB0),
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ],
+                        const Text(
+                          'Mở bản Web → Cấu hình → Firebase & AI → bấm Chép ở dòng "Token kết nối" rồi dán vào đây.',
+                          style: TextStyle(color: Color(0xFF9FB0C3), fontSize: 12, height: 1.4),
+                        ),
+                        const SizedBox(height: 12),
+                        TextField(
+                          controller: _fbTokenCtrl,
+                          obscureText: true,
+                          decoration: InputDecoration(
+                            labelText: 'Token kết nối Firebase',
+                            hintText: 'Dán token từ bản Web',
+                            filled: true,
+                            fillColor: const Color(0xFF090D12),
+                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(11)),
                           ),
                         ),
-                        const SizedBox(height: 14),
-                        if (_loginMode == 'firebase') ...[
-                          const Text(
-                            'Mở bản Web → Cấu hình → Firebase & AI → bấm Chép ở dòng "Token kết nối" rồi dán vào đây.',
-                            style: TextStyle(color: Color(0xFF9FB0C3), fontSize: 12, height: 1.4),
-                          ),
-                          const SizedBox(height: 12),
-                          TextField(
-                            controller: _fbTokenCtrl,
-                            obscureText: true,
-                            decoration: InputDecoration(
-                              labelText: 'Token kết nối Firebase',
-                              hintText: 'Dán token từ bản Web',
-                              filled: true,
-                              fillColor: const Color(0xFF090D12),
-                              border: OutlineInputBorder(borderRadius: BorderRadius.circular(11)),
-                            ),
-                          ),
-                        ] else ...[
-                          TextField(
-                            controller: _urlCtrl,
-                            keyboardType: TextInputType.url,
-                            decoration: InputDecoration(
-                              labelText: 'Địa chỉ VPS',
-                              hintText: 'http://IP_VPS/home',
-                              filled: true,
-                              fillColor: const Color(0xFF090D12),
-                              border: OutlineInputBorder(borderRadius: BorderRadius.circular(11)),
-                            ),
-                          ),
-                          const SizedBox(height: 12),
-                          TextField(
-                            controller: _pwCtrl,
-                            obscureText: true,
-                            decoration: InputDecoration(
-                              labelText: 'Mật khẩu',
-                              filled: true,
-                              fillColor: const Color(0xFF090D12),
-                              border: OutlineInputBorder(borderRadius: BorderRadius.circular(11)),
-                            ),
-                          ),
-                        ],
                         if (_error != null) ...[
                           const SizedBox(height: 12),
                           Text(_error!, style: const TextStyle(color: Color(0xFFFCA5A5), fontSize: 12.5)),
@@ -2562,13 +2717,15 @@ class _HomeShellState extends State<HomeShell> {
                           ),
                           onPressed: _loading ? null : _doLogin,
                           child: Text(
-                            _loading
-                                ? 'Đang đăng nhập...'
-                                : (_loginMode == 'firebase'
-                                    ? 'Kết nối Firebase'
-                                    : 'Đăng nhập VPS'),
+                            _loading ? 'Đang kết nối...' : 'Kết nối Firebase',
                             style: const TextStyle(fontWeight: FontWeight.w800),
                           ),
+                        ),
+                        const SizedBox(height: 10),
+                        const Text(
+                          'Cần dùng VPS riêng? Sau khi vào app, mở Cấu hình → Firebase & AI để chuyển đổi hoặc chỉnh sửa.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(color: Color(0xFF64748B), fontSize: 11, height: 1.35),
                         ),
                       ],
                     ),
@@ -2577,6 +2734,34 @@ class _HomeShellState extends State<HomeShell> {
               ),
             ),
           ],
+        ),
+      );
+    }
+
+    if (_devicesLoaded && _devices.isEmpty && !_onboardingBypassed) {
+      return Scaffold(
+        backgroundColor: const Color(0xFF070A0F),
+        body: BlePairingSheet(
+          isOnboarding: true,
+          pairBundle: _api.pairBundle,
+          uid: _api.firebaseUid,
+          isFirebaseMode: _api.isFirebaseMode,
+          onLogout: () async {
+            await _api.logout();
+            if (!mounted) return;
+            setState(() {
+              _loggedIn = false;
+              _devicesLoaded = false;
+              _onboardingBypassed = false;
+              _devices = [];
+              _hardwareNodes = [];
+              _customRooms = _api.isFirebaseMode
+                  ? []
+                  : List<_RoomMeta>.from(_defaultEditableRooms);
+              _selectedRoom = 'Tất cả';
+            });
+          },
+          onProvisionComplete: _handleProvisionComplete,
         ),
       );
     }
@@ -2672,7 +2857,10 @@ class _HomeShellState extends State<HomeShell> {
                           await _api.logout();
                           setState(() {
                             _loggedIn = false;
+                            _devicesLoaded = false;
+                            _onboardingBypassed = false;
                             _devices = [];
+                            _hardwareNodes = [];
                             _customRooms = _api.isFirebaseMode
                                 ? []
                                 : List<_RoomMeta>.from(_defaultEditableRooms);

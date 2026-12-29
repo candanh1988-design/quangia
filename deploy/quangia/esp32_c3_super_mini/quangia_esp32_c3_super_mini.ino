@@ -10,9 +10,10 @@
  *        - Relay 1 (quat_phong_ngu): GPIO 4 (Active LOW)
  *        - Relay 2 (den_phong_ngu):  GPIO 5 (Active LOW)
  *        - Relay 3 (den_ngu):        GPIO 6 (Active LOW)
- *        - Relay 4 (den_san_vuon):   GPIO 7 (Active LOW)
+ *        - Relay 4 (den_san_vuon):   -1 (Tắt/dự phòng — giải phóng GPIO 7 cho cảm ứng #3)
  *        - Nút cảm ứng TTP223 #1:    GPIO 20 -> Relay 1
  *        - Nút cảm ứng TTP223 #2:    GPIO 21 -> Relay 2
+ *        - Nút cảm ứng TTP223 #3:    GPIO 7  -> Relay 3
  *        - Thu / Phát IR:            GPIO 0 / GPIO 1 (có thể đặt -1 để tắt và lấy chân dùng việc khác)
  *        - Thu / Phát RF 433MHz:     GPIO 3 / GPIO 10 (có thể đặt -1 để tắt và lấy chân dùng việc khác)
  *        - Đèn LED xanh trên bo:     GPIO 8 (Active LOW — báo trạng thái WiFi/Firebase)
@@ -84,14 +85,15 @@ const char* SETUP_AP_SSID           = "MTMN-SMART-SETUP";
 constexpr int PIN_RELAY_1    = 4;
 constexpr int PIN_RELAY_2    = 5;
 constexpr int PIN_RELAY_3    = 6;
-constexpr int PIN_RELAY_4    = 7;
-constexpr int PIN_STATUS_LED = 8; // LED xanh dương gắn sẵn trên bo Super Mini (LOW = sáng)
-constexpr int PIN_BOOT_BTN   = 9; // Nút BOOT gắn sẵn trên bo Super Mini (LOW = nhấn)
+constexpr int PIN_RELAY_4    = -1; // Dự phòng (giải phóng GPIO 7 cho cảm ứng #3)
+constexpr int PIN_STATUS_LED = 8;  // LED xanh dương gắn sẵn trên bo Super Mini (LOW = sáng)
+constexpr int PIN_BOOT_BTN   = 9;  // Nút BOOT gắn sẵn trên bo Super Mini (LOW = nhấn)
 
-// 2 nút cảm ứng TTP223 mặc định (có thể đổi GPIO hoặc chuyển sang nút nhấn thường Active LOW sau khi flash)
+// 3 nút cảm ứng TTP223 mặc định ghép sẵn với 3 relay đầu tiên (đổi GPIO bất kỳ lúc nào qua Web/BLE/Serial)
 #define ENABLE_TOUCH_BUTTONS 1
-constexpr int PIN_TOUCH_1        = 20; // Chạm để bật/tắt Thiết bị 1 (quat_phong_ngu)
-constexpr int PIN_TOUCH_2        = 21; // Chạm để bật/tắt Thiết bị 2 (den_phong_ngu)
+constexpr int PIN_TOUCH_1        = 20; // Chạm để bật/tắt Thiết bị 1 (quat_phong_ngu / GPIO 4)
+constexpr int PIN_TOUCH_2        = 21; // Chạm để bật/tắt Thiết bị 2 (den_phong_ngu / GPIO 5)
+constexpr int PIN_TOUCH_3        = 7;  // Chạm để bật/tắt Thiết bị 3 (den_ngu / GPIO 6)
 constexpr bool TOUCH_ACTIVE_HIGH = true;
 
 #if ENABLE_IR_RF
@@ -175,7 +177,7 @@ unsigned long btnDownMs = 0;
 bool btnApHandled = false;
 bool btnResetHandled = false;
 
-// 2 nút cảm ứng TTP223 (hoặc nút nhấn / cảm biến mức logic — cấu hình động qua Web/BLE/Serial)
+// 3 nút cảm ứng TTP223 (hoặc nút nhấn / cảm biến mức logic — cấu hình động qua Web/BLE/Serial)
 struct TouchButtonState {
   int gpio;          // -1 = tắt nút này
   size_t relayIndex; // 0..3
@@ -190,6 +192,7 @@ struct TouchButtonState {
 TouchButtonState TOUCH_BTNS[] = {
   {PIN_TOUCH_1, 0, TOUCH_ACTIVE_HIGH, false, false, 0, 0},
   {PIN_TOUCH_2, 1, TOUCH_ACTIVE_HIGH, false, false, 0, 0},
+  {PIN_TOUCH_3, 2, TOUCH_ACTIVE_HIGH, false, false, 0, 0},
 };
 constexpr size_t TOUCH_BTN_COUNT = sizeof(TOUCH_BTNS) / sizeof(TOUCH_BTNS[0]);
 #endif
@@ -297,6 +300,9 @@ void resetPinDefaultsToNvs() {
   TOUCH_BTNS[1].gpio = PIN_TOUCH_2;
   TOUCH_BTNS[1].relayIndex = 1;
   TOUCH_BTNS[1].activeHigh = TOUCH_ACTIVE_HIGH;
+  TOUCH_BTNS[2].gpio = PIN_TOUCH_3;
+  TOUCH_BTNS[2].relayIndex = 2;
+  TOUCH_BTNS[2].activeHigh = TOUCH_ACTIVE_HIGH;
 #endif
   cfgIrRx = 0;
   cfgIrTx = 1;
@@ -356,7 +362,7 @@ void loadConfigAndRelays() {
   }
 
 #if ENABLE_TOUCH_BUTTONS
-  const int defTouchPins[2] = {PIN_TOUCH_1, PIN_TOUCH_2};
+  const int defTouchPins[3] = {PIN_TOUCH_1, PIN_TOUCH_2, PIN_TOUCH_3};
   for (size_t i = 0; i < TOUCH_BTN_COUNT; i++) {
     char kPin[10], kRel[10], kHi[10];
     snprintf(kPin, sizeof(kPin), "t%u_pin", static_cast<unsigned>(i));
@@ -892,7 +898,7 @@ void sendPinsPage() {
   }
 
 #if ENABLE_TOUCH_BUTTONS
-  html += F("<h2>2. 2 Nút cảm ứng TTP223 / Nút nhấn</h2>");
+  html += F("<h2>2. 3 Nút cảm ứng TTP223 / Nút nhấn</h2>");
   for (size_t i = 0; i < TOUCH_BTN_COUNT; i++) {
     String idx = String(i);
     html += "<div class='box'><div class='boxhead'><span>Nút cảm ứng #" + String(i + 1) + "</span></div><div class='grid'>";
@@ -1250,10 +1256,13 @@ bool pushHardwareDocToFirestore(unsigned long revToWrite, bool isCreate) {
 #else
   f["t1Pin"]["integerValue"] = "-1";
   f["t2Pin"]["integerValue"] = "-1";
+  f["t3Pin"]["integerValue"] = "-1";
   f["t1Rel"]["integerValue"] = "0";
   f["t2Rel"]["integerValue"] = "1";
+  f["t3Rel"]["integerValue"] = "2";
   f["t1Hi"]["booleanValue"] = true;
   f["t2Hi"]["booleanValue"] = true;
+  f["t3Hi"]["booleanValue"] = true;
 #endif
 
   f["irRx"]["integerValue"] = String(cfgIrRx);
@@ -1347,9 +1356,9 @@ void syncHardwareWithFirestore() {
       if (!isSafeC3Gpio(nextRelPin[i])) nextRelPin[i] = -1;
     }
 
-    int nextTouchPin[2] = {-1, -1};
-    size_t nextTouchRel[2] = {0, 1};
-    bool nextTouchHi[2] = {true, true};
+    int nextTouchPin[3] = {-1, -1, -1};
+    size_t nextTouchRel[3] = {0, 1, 2};
+    bool nextTouchHi[3] = {true, true, true};
 #if ENABLE_TOUCH_BUTTONS
     for (size_t i = 0; i < TOUCH_BTN_COUNT; i++) {
       char kPin[8], kRel[8], kHi[8];
@@ -1665,7 +1674,7 @@ void sendWifiScanOverBle() {
 //   ON quat_phong_ngu | OFF quat_phong_ngu | TOGGLE den_phong_ngu
 //   PINS                               (xem sơ đồ chân GPIO hiện tại)
 //   PIN RELAY <1..4> <gpio|-1> [id] [low|high]
-//   PIN TOUCH <1..2> <gpio|-1> [relay1..4] [high|low]
+//   PIN TOUCH <1..3> <gpio|-1> [relay1..4] [high|low]
 //   PIN IR <rx_gpio|-1> <tx_gpio|-1>
 //   PIN RF <rx_gpio|-1> <tx_gpio|-1>
 //   PIN RESET                          (khôi phục chân mặc định)
