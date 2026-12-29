@@ -16,7 +16,7 @@
  *        - Nút cảm ứng TTP223 #3:    GPIO 7  -> Relay 3
  *        - Thu / Phát IR:            GPIO 0 / GPIO 1 (có thể đặt -1 để tắt và lấy chân dùng việc khác)
  *        - Thu / Phát RF 433MHz:     GPIO 3 / GPIO 10 (có thể đặt -1 để tắt và lấy chân dùng việc khác)
- *        - Đèn LED xanh trên bo:     GPIO 8 (Active LOW — báo trạng thái WiFi/Firebase)
+ *        - Đèn LED xanh trên bo:     GPIO 8 (Active LOW — mặc định báo trạng thái Relay, đổi chế độ được qua Web/App/BLE/Serial)
  *        - Nút BOOT trên bo:         GPIO 9 (Bấm nhanh: bật/tắt Relay 1; giữ 2.5s: phát WiFi cài đặt; giữ 6.5s: xóa cấu hình)
  *   3. Giảm nhẹ công suất phát WiFi (`WIFI_POWER_11dBm`) giúp khắc phục lỗi kén WiFi / sụt áp
  *      thường gặp trên các mạch ESP32-C3 Super Mini dùng anten gốm nhỏ.
@@ -130,6 +130,8 @@ int cfgIrRx = 0;
 int cfgIrTx = 1;
 int cfgRfRx = 3;
 int cfgRfTx = 10;
+// Chế độ đèn LED xanh trên bo (GPIO 8): "relay_any" | "relay_1" | "relay_2" | "relay_3" | "relay_4" | "wifi" | "off"
+String cfgLedMode = "relay_any";
 
 Preferences prefs;
 
@@ -237,7 +239,35 @@ void setStatusLed(bool on) {
   digitalWrite(PIN_STATUS_LED, level);
 }
 
+bool isValidLedMode(const String& m) {
+  return m == "relay_any" || m == "relay_1" || m == "relay_2" ||
+         m == "relay_3" || m == "relay_4" || m == "wifi" || m == "off";
+}
+
 void updateStatusLed(unsigned long now) {
+  if (cfgLedMode == "off") {
+    setStatusLed(false);
+    return;
+  }
+  if (cfgLedMode == "relay_any") {
+    bool anyOn = false;
+    for (size_t i = 0; i < RELAY_COUNT; i++) {
+      if (RELAYS[i].gpio >= 0 && RELAYS[i].state) {
+        anyOn = true;
+        break;
+      }
+    }
+    setStatusLed(anyOn);
+    return;
+  }
+  if (cfgLedMode == "relay_1" || cfgLedMode == "relay_2" ||
+      cfgLedMode == "relay_3" || cfgLedMode == "relay_4") {
+    size_t idx = static_cast<size_t>(cfgLedMode.charAt(6) - '1');
+    bool isOn = (idx < RELAY_COUNT && RELAYS[idx].gpio >= 0 && RELAYS[idx].state);
+    setStatusLed(isOn);
+    return;
+  }
+  // Chế độ "wifi": báo trạng thái kết nối WiFi / Firebase
   if (WiFi.status() == WL_CONNECTED) {
     bool fbReady = (cfgMode != "firebase") || (!fbIdToken.isEmpty() && !cfgFbUid.isEmpty());
     if (fbReady) {
@@ -283,6 +313,7 @@ void savePinConfigToNvs() {
   prefs.putInt("ir_tx", cfgIrTx);
   prefs.putInt("rf_rx", cfgRfRx);
   prefs.putInt("rf_tx", cfgRfTx);
+  prefs.putString("led_mode", cfgLedMode);
 }
 
 void resetPinDefaultsToNvs() {
@@ -308,6 +339,7 @@ void resetPinDefaultsToNvs() {
   cfgIrTx = 1;
   cfgRfRx = 3;
   cfgRfTx = 10;
+  cfgLedMode = "relay_any";
   savePinConfigToNvs();
 }
 
@@ -387,7 +419,11 @@ void loadConfigAndRelays() {
   if (!isSafeC3Gpio(cfgIrTx)) cfgIrTx = 1;
   if (!isSafeC3Gpio(cfgRfRx)) cfgRfRx = 3;
   if (!isSafeC3Gpio(cfgRfTx)) cfgRfTx = 10;
+  cfgLedMode = prefs.getString("led_mode", "relay_any");
+  cfgLedMode.trim();
+  if (!isValidLedMode(cfgLedMode)) cfgLedMode = "relay_any";
   localAppliedRev = prefs.getULong("hw_rev", 0);
+  updateStatusLed(millis());
 }
 
 bool setRelayById(const char* id, bool on, bool persist = true) {
@@ -397,6 +433,7 @@ bool setRelayById(const char* id, bool on, bool persist = true) {
       if (RELAYS[i].state != on) {
         RELAYS[i].state = on;
         writeRelayPin(RELAYS[i].gpio, RELAYS[i].activeLow, on);
+        updateStatusLed(millis());
         if (persist) {
           char key[12];
           snprintf(key, sizeof(key), "rel_%u", static_cast<unsigned>(i));
@@ -445,6 +482,7 @@ String buildPinsJson() {
   doc["irTx"] = cfgIrTx;
   doc["rfRx"] = cfgRfRx;
   doc["rfTx"] = cfgRfTx;
+  doc["ledMode"] = cfgLedMode;
   String out;
   serializeJson(doc, out);
   return out;
@@ -462,6 +500,7 @@ String buildStatusJson() {
   doc["fb"]      = (!fbIdToken.isEmpty() && !cfgFbUid.isEmpty());
   doc["setupap"] = setupApActive;
   doc["pollms"]  = cfgPollMs;
+  doc["ledMode"] = cfgLedMode;
 
   JsonObject devs = doc["devices"].to<JsonObject>();
   for (size_t i = 0; i < RELAY_COUNT; i++) {
@@ -920,7 +959,16 @@ void sendPinsPage() {
   html += "<div><label>Phát IR (LED IR)</label><select name='ir_tx'>" + buildGpioOptionsHtml(cfgIrTx) + "</select></div>";
   html += "<div><label>Thu RF 433MHz</label><select name='rf_rx'>" + buildGpioOptionsHtml(cfgRfRx) + "</select></div>";
   html += "<div><label>Phát RF (H34A-433)</label><select name='rf_tx'>" + buildGpioOptionsHtml(cfgRfTx) + "</select></div>";
-  html += F("</div></div>"
+  html += F("</div></div>");
+  html += F("<h2>4. Đèn LED báo trạng thái trên mạch (GPIO 8)</h2><div class='box'><label>Chế độ hiển thị đèn LED xanh</label><select name='led_mode'>");
+  html += "<option value='relay_any'" + String(cfgLedMode == "relay_any" ? " selected" : "") + ">Báo Relay (Sáng khi có ít nhất 1 relay BẬT)</option>";
+  for (size_t r = 0; r < RELAY_COUNT; r++) {
+    String val = "relay_" + String(r + 1);
+    html += "<option value='" + val + "'" + String(cfgLedMode == val ? " selected" : "") + ">Theo Kênh " + String(r + 1) + " (" + htmlEscape(RELAYS[r].deviceId) + ")</option>";
+  }
+  html += "<option value='wifi'" + String(cfgLedMode == "wifi" ? " selected" : "") + ">Báo kết nối WiFi / Firebase</option>";
+  html += "<option value='off'" + String(cfgLedMode == "off" ? " selected" : "") + ">Luôn tắt đèn LED</option>";
+  html += F("</select></div>"
     "<button class='btn' type='submit'>Lưu cấu hình chân &amp; Khởi động lại</button>"
     "</form>"
     "<form method='POST' action='/resetpins' onsubmit=\"return confirm('Khôi phục toàn bộ chân về mặc định?');\">"
@@ -969,6 +1017,9 @@ void handleSavePins() {
   if (!isSafeC3Gpio(nextIrTx)) nextIrTx = -1;
   if (!isSafeC3Gpio(nextRfRx)) nextRfRx = -1;
   if (!isSafeC3Gpio(nextRfTx)) nextRfTx = -1;
+  String nextLedMode = setupServer.arg("led_mode");
+  nextLedMode.trim();
+  if (!isValidLedMode(nextLedMode)) nextLedMode = "relay_any";
 
   // Kiểm tra trùng chân GPIO đang bật
   int usedPins[16];
@@ -1024,8 +1075,10 @@ void handleSavePins() {
   cfgIrTx = nextIrTx;
   cfgRfRx = nextRfRx;
   cfgRfTx = nextRfTx;
+  cfgLedMode = nextLedMode;
 
   savePinConfigToNvs();
+  updateStatusLed(millis());
   setupServer.send(200, "text/html; charset=utf-8",
     "<!doctype html><html lang='vi'><head><meta charset='utf-8'>"
     "<meta name='viewport' content='width=device-width,initial-scale=1'>"
@@ -1149,7 +1202,7 @@ void handlePortalSave() {
     "<div style='max-width:420px;margin:20px auto;background:#10161e;border:1px solid #1d6e52;border-radius:16px;padding:20px'>"
     "<h2 style='color:#34d399;margin-top:0'>Đã lưu cấu hình!</h2>"
     "<p style='line-height:1.5;color:#cbd5e1'>ESP32-C3 Super Mini đang kết nối vào WiFi <b>" + safeSsid + "</b> và đồng bộ Firebase.</p>"
-    "<p style='line-height:1.5;color:#9fb0c3;font-size:13px'>Khi đèn LED xanh trên mạch <b>sáng đứng liên tục</b> (khoảng 5–10 giây), hãy đóng trang này và điều khiển trên Web hoặc App điện thoại.</p>"
+    "<p style='line-height:1.5;color:#9fb0c3;font-size:13px'>Đóng trang này sau khoảng 5–10 giây và điều khiển trên Web hoặc App điện thoại (mặc định LED xanh GPIO 8 sáng khi có Relay BẬT).</p>"
     "</div></body></html>";
   setupServer.send(200, "text/html; charset=utf-8", okHtml);
 
@@ -1269,6 +1322,7 @@ bool pushHardwareDocToFirestore(unsigned long revToWrite, bool isCreate) {
   f["irTx"]["integerValue"] = String(cfgIrTx);
   f["rfRx"]["integerValue"] = String(cfgRfRx);
   f["rfTx"]["integerValue"] = String(cfgRfTx);
+  f["ledMode"]["stringValue"] = cfgLedMode;
   f["applyRev"]["integerValue"] = String(revToWrite);
 
   JsonArray transforms = w["updateTransforms"].to<JsonArray>();
@@ -1381,6 +1435,9 @@ void syncHardwareWithFirestore() {
     if (!isSafeC3Gpio(nextIrTx)) nextIrTx = -1;
     if (!isSafeC3Gpio(nextRfRx)) nextRfRx = -1;
     if (!isSafeC3Gpio(nextRfTx)) nextRfTx = -1;
+    String nextLedMode = readFsStr(fields["ledMode"], cfgLedMode);
+    nextLedMode.trim();
+    if (!isValidLedMode(nextLedMode)) nextLedMode = cfgLedMode;
 
     int usedPins[16];
     size_t usedCount = 0;
@@ -1408,6 +1465,30 @@ void syncHardwareWithFirestore() {
     }
 
     if (ok) {
+      bool pinsChanged = (cfgIrRx != nextIrRx || cfgIrTx != nextIrTx ||
+                          cfgRfRx != nextRfRx || cfgRfTx != nextRfTx);
+      if (!pinsChanged) {
+        for (size_t i = 0; i < RELAY_COUNT; i++) {
+          if (RELAYS[i].gpio != nextRelPin[i] ||
+              RELAYS[i].activeLow != nextRelLow[i] ||
+              strcmp(RELAYS[i].deviceId, nextRelId[i]) != 0) {
+            pinsChanged = true;
+            break;
+          }
+        }
+      }
+#if ENABLE_TOUCH_BUTTONS
+      if (!pinsChanged) {
+        for (size_t i = 0; i < TOUCH_BTN_COUNT; i++) {
+          if (TOUCH_BTNS[i].gpio != nextTouchPin[i] ||
+              TOUCH_BTNS[i].relayIndex != nextTouchRel[i] ||
+              TOUCH_BTNS[i].activeHigh != nextTouchHi[i]) {
+            pinsChanged = true;
+            break;
+          }
+        }
+      }
+#endif
       for (size_t i = 0; i < RELAY_COUNT; i++) {
         RELAYS[i].gpio = nextRelPin[i];
         RELAYS[i].activeLow = nextRelLow[i];
@@ -1424,13 +1505,20 @@ void syncHardwareWithFirestore() {
       cfgIrTx = nextIrTx;
       cfgRfRx = nextRfRx;
       cfgRfTx = nextRfTx;
+      cfgLedMode = nextLedMode;
       localAppliedRev = remoteRev;
       savePinConfigToNvs();
       prefs.putULong("hw_rev", localAppliedRev);
-      Serial.printf("[HW SYNC] Ap dung so do chan moi tu App (rev=%lu) -> Khoi dong lai...\n", localAppliedRev);
+      updateStatusLed(millis());
       notifyBleStatus();
-      delay(250);
-      ESP.restart();
+      if (pinsChanged) {
+        Serial.printf("[HW SYNC] Ap dung so do chan moi tu App (rev=%lu) -> Khoi dong lai...\n", localAppliedRev);
+        delay(250);
+        ESP.restart();
+      } else {
+        Serial.printf("[HW SYNC] Da cap nhat che do LED=%s (rev=%lu, khong can khoi dong lai)\n",
+                      cfgLedMode.c_str(), localAppliedRev);
+      }
       return;
     }
     Serial.println("[HW SYNC] Bo qua so do chan tu Firestore do trung chan GPIO");
@@ -1476,7 +1564,8 @@ void syncHardwareWithFirestore() {
     if (readFsInt(fields["irRx"], -99) != cfgIrRx ||
         readFsInt(fields["irTx"], -99) != cfgIrTx ||
         readFsInt(fields["rfRx"], -99) != cfgRfRx ||
-        readFsInt(fields["rfTx"], -99) != cfgRfTx) {
+        readFsInt(fields["rfTx"], -99) != cfgRfTx ||
+        !readFsStr(fields["ledMode"], "").equals(cfgLedMode)) {
       mismatch = true;
     }
   }
@@ -1677,6 +1766,7 @@ void sendWifiScanOverBle() {
 //   PIN TOUCH <1..3> <gpio|-1> [relay1..4] [high|low]
 //   PIN IR <rx_gpio|-1> <tx_gpio|-1>
 //   PIN RF <rx_gpio|-1> <tx_gpio|-1>
+//   PIN LED <relay_any|relay_1|relay_2|relay_3|relay_4|wifi|off>
 //   PIN RESET                          (khôi phục chân mặc định)
 //   REBOOT | RESET
 // Hoặc JSON:
@@ -1788,6 +1878,15 @@ void handleCommand(String raw, const char* origin) {
       if (!doc["apikey"].isNull()) {
         cfgApiKey = String((const char*)(doc["apikey"] | ""));
         prefs.putString("apikey", cfgApiKey);
+      }
+      if (!doc["ledMode"].isNull()) {
+        String lm = String((const char*)(doc["ledMode"] | "relay_any"));
+        lm.trim();
+        if (isValidLedMode(lm)) {
+          cfgLedMode = lm;
+          prefs.putString("led_mode", cfgLedMode);
+          updateStatusLed(millis());
+        }
       }
       Serial.println("[CONFIG] Da luu cau hinh moi");
       hwInitialSynced = false;
@@ -1903,6 +2002,20 @@ void handleCommand(String raw, const char* origin) {
         Serial.printf("[PINS] RF -> RX:%d TX:%d. Dang khoi dong lai...\n", cfgRfRx, cfgRfTx);
         delay(250);
         ESP.restart();
+      }
+    } else if (argc >= 2 && args[0].equalsIgnoreCase("LED")) {
+      String lm = args[1];
+      lm.toLowerCase();
+      if (isValidLedMode(lm)) {
+        cfgLedMode = lm;
+        prefs.putString("led_mode", cfgLedMode);
+        updateStatusLed(millis());
+        hwInitialSynced = false;
+        lastHwSyncMs = 0;
+        Serial.printf("[PINS] LED GPIO 8 -> %s\n", cfgLedMode.c_str());
+        notifyBleStatus();
+      } else {
+        Serial.println("[PINS] Che do LED khong hop le (relay_any|relay_1..4|wifi|off)");
       }
     }
   } else if (raw.equalsIgnoreCase("REBOOT")) {

@@ -21,7 +21,7 @@ Các chân đã được chọn để **tránh xung đột** với chân boot (`
 | Phát IR (`LED IR + S8050`) | `GPIO 1` | Qua transistor + trở `100Ω–220Ω` |
 | Thu RF 433MHz | `GPIO 3` | Nếu dùng module `5V` phải qua cầu phân áp xuống `3.3V` |
 | Phát RF 433MHz | `GPIO 10` | Gắn anten ~17.3 cm |
-| LED báo trạng thái (trên bo) | `GPIO 8` | Nháy nhanh = chờ WiFi · Nháy chậm = chờ Firebase · Sáng đứng = Đã thông |
+| LED báo trạng thái (trên bo) | `GPIO 8` | Mặc định báo trạng thái Relay (sáng khi có ít nhất 1 relay BẬT). Có thể đổi sang theo từng Kênh 1–4, báo WiFi/Firebase hoặc tắt từ Web/App/`/pins`/BLE/Serial |
 | Nút `BOOT` (trên bo) | `GPIO 9` | Bấm nhanh = bật/tắt Relay 1 · Giữ `2.5 giây` = phát WiFi cài đặt `MTMN-SMART-SETUP` · Giữ `6.5 giây` = xóa cấu hình |
 
 > **Lưu ý nguồn & cảm ứng TTP223:**
@@ -97,5 +97,6 @@ Toàn bộ sơ đồ chân **4 kênh Relay**, **2 nút cảm ứng TTP223**, và
    - `PIN RELAY <1..4> <gpio|-1> [id_thiet_bi] [low|high]` *(ví dụ: `PIN RELAY 3 10 den_ngu low` hoặc `PIN RELAY 4 -1` để tắt kênh 4)*.
    - `PIN TOUCH <1..2> <gpio|-1> [kenh_1..4] [high|low]` *(ví dụ: `PIN TOUCH 1 20 1 high`)*.
    - `PIN IR <rx|-1> <tx|-1>` và `PIN RF <rx|-1> <tx|-1>` *(ví dụ: `PIN RF -1 10` nếu chỉ gắn mạch phát `H34A-433`)*.
+   - `PIN LED <relay_any|relay_1|relay_2|relay_3|relay_4|wifi|off>` *(mặc định `relay_any`: sáng khi có relay đang BẬT; áp dụng ngay không cần khởi động lại)*.
    - `PIN RESET`: đưa toàn bộ sơ đồ chân về mặc định (không làm mất WiFi & tài khoản Firebase).
 

@@ -108,7 +108,7 @@ service cloud.firestore {
           'r1Id', 'r2Id', 'r3Id', 'r4Id',
           'r1Low', 'r2Low', 'r3Low', 'r4Low',
           't1Pin', 't2Pin', 't3Pin', 't1Rel', 't2Rel', 't3Rel', 't1Hi', 't2Hi', 't3Hi',
-          'irRx', 'irTx', 'rfRx', 'rfTx', 'applyRev', 'updatedAt'
+          'irRx', 'irTx', 'rfRx', 'rfTx', 'ledMode', 'applyRev', 'updatedAt'
         ]) &&
         data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId) &&
         data.board is string && data.board.size() >= 1 && data.board.size() <= 64 &&
@@ -129,6 +129,7 @@ service cloud.firestore {
         (!('t3Hi' in data) || data.t3Hi is bool) &&
         isValidGpioPin(data.irRx) && isValidGpioPin(data.irTx) &&
         isValidGpioPin(data.rfRx) && isValidGpioPin(data.rfTx) &&
+        (!('ledMode' in data) || (data.ledMode is string && data.ledMode in ['relay_any', 'relay_1', 'relay_2', 'relay_3', 'relay_4', 'wifi', 'off'])) &&
         data.applyRev is int && data.applyRev >= 0 && data.applyRev <= 10000000 &&
         data.updatedAt is timestamp;
     }
@@ -239,7 +240,7 @@ service cloud.firestore {
             'r1Id', 'r2Id', 'r3Id', 'r4Id',
             'r1Low', 'r2Low', 'r3Low', 'r4Low',
             't1Pin', 't2Pin', 't3Pin', 't1Rel', 't2Rel', 't3Rel', 't1Hi', 't2Hi', 't3Hi',
-            'irRx', 'irTx', 'rfRx', 'rfTx', 'applyRev', 'updatedAt'
+            'irRx', 'irTx', 'rfRx', 'rfTx', 'ledMode', 'applyRev', 'updatedAt'
           ]);
         allow delete: if isOwner(userId) && isValidId(userId) && isValidId(nodeId) && hasValidParentUser(userId);
       }

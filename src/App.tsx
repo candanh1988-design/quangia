@@ -93,6 +93,18 @@ type RoomIconKey =
 type RoomImageKey = 'all' | 'living' | 'kitchen' | 'bathroom' | 'bedroom' | 'garden';
 type SettingsTab = 'general' | 'rooms' | 'hardware' | 'ai';
 
+type LedMode = 'relay_any' | 'relay_1' | 'relay_2' | 'relay_3' | 'relay_4' | 'wifi' | 'off';
+
+const VALID_LED_MODES = new Set<LedMode>([
+  'relay_any',
+  'relay_1',
+  'relay_2',
+  'relay_3',
+  'relay_4',
+  'wifi',
+  'off',
+]);
+
 interface HardwareNode {
   nodeId: string;
   board: string;
@@ -124,6 +136,7 @@ interface HardwareNode {
   irTx: number;
   rfRx: number;
   rfTx: number;
+  ledMode: LedMode;
   applyRev: number;
 }
 
@@ -614,6 +627,7 @@ export default function App() {
             irTx: toPin(raw.irTx, 1),
             rfRx: toPin(raw.rfRx, 3),
             rfTx: toPin(raw.rfTx, 10),
+            ledMode: VALID_LED_MODES.has(raw.ledMode as LedMode) ? (raw.ledMode as LedMode) : 'relay_any',
             applyRev: typeof raw.applyRev === 'number' ? Math.max(0, Math.trunc(raw.applyRev)) : 0,
           };
         });
@@ -840,6 +854,7 @@ export default function App() {
       irTx: 1,
       rfRx: 3,
       rfTx: 10,
+      ledMode: 'relay_any' as LedMode,
       applyRev: hwSnap.exists()
         ? Math.min(Number(hwSnap.data().applyRev || 0) + 1, 10000000)
         : 1,
@@ -876,6 +891,7 @@ export default function App() {
         irTx: baseHw.irTx,
         rfRx: baseHw.rfRx,
         rfTx: baseHw.rfTx,
+        ledMode: baseHw.ledMode,
         applyRev: baseHw.applyRev,
         updatedAt: serverTimestamp(),
       });
@@ -1141,6 +1157,7 @@ export default function App() {
         irTx: hwDraft.irTx,
         rfRx: hwDraft.rfRx,
         rfTx: hwDraft.rfTx,
+        ledMode: hwDraft.ledMode,
         applyRev: nextRev,
         updatedAt: serverTimestamp(),
       });
@@ -2546,7 +2563,7 @@ export default function App() {
                     })}
                   </div>
                   <p className="mt-2 text-[10.5px] text-[#8b9bb0]">
-                    Chân cố định hệ thống (không đổi): GPIO 8 (LED xanh), GPIO 9 (Nút BOOT), GPIO 11–17 (Flash), GPIO 18–19 (USB).
+                    Chân cố định trên bo: GPIO 8 (LED xanh — báo trạng thái Relay/WiFi), GPIO 9 (Nút BOOT), GPIO 11–17 (Flash), GPIO 18–19 (USB).
                   </p>
                 </div>
 
@@ -2721,6 +2738,42 @@ export default function App() {
                   </div>
                 </div>
 
+                {/* Section 4: Onboard Status LED (GPIO 8) */}
+                <div className="space-y-2">
+                  <p className="text-xs font-bold text-[#f59e0b]">4. Đèn LED báo trạng thái trên mạch (GPIO 8)</p>
+                  <div className="rounded-[11px] border border-[#1e2836] bg-[#0b1017] p-2.5">
+                    <label className="mb-1 block text-[10.5px] text-[#8b9bb0]">
+                      Chế độ hiển thị đèn LED xanh (Active LOW)
+                    </label>
+                    <select
+                      value={hwDraft.ledMode}
+                      onChange={(e) => {
+                        const val = e.target.value as LedMode;
+                        setHwDraft((prev) => (prev ? { ...prev, ledMode: val } : prev));
+                        setHwPinsSavedNotice(false);
+                      }}
+                      className="min-h-[36px] w-full rounded-[8px] border border-[#1e2836] bg-[#090d12] px-2 text-xs text-white focus:border-[#f59e0b] focus:outline-none"
+                    >
+                      <option value="relay_any">Báo Relay (Sáng khi có ít nhất 1 relay BẬT)</option>
+                      <option value="relay_1">Theo Kênh 1 ({hwDraft.r1Id})</option>
+                      <option value="relay_2">Theo Kênh 2 ({hwDraft.r2Id})</option>
+                      <option value="relay_3">Theo Kênh 3 ({hwDraft.r3Id})</option>
+                      <option value="relay_4">Theo Kênh 4 ({hwDraft.r4Id})</option>
+                      <option value="wifi">Báo kết nối WiFi / Firebase</option>
+                      <option value="off">Luôn tắt đèn LED</option>
+                    </select>
+                    <p className="mt-1.5 text-[10.5px] text-[#8b9bb0]">
+                      {hwDraft.ledMode === 'relay_any'
+                        ? 'LED xanh sáng ngay khi bất kỳ relay nào đang BẬT và tắt khi tất cả đều TẮT.'
+                        : hwDraft.ledMode === 'wifi'
+                        ? 'Nháy nhanh khi chờ WiFi · Nháy chậm khi chờ Firebase · Sáng đứng khi đã thông.'
+                        : hwDraft.ledMode === 'off'
+                        ? 'Đèn LED xanh trên bo luôn tắt để không gây chói ban đêm.'
+                        : 'LED xanh sáng/tắt đồng bộ theo đúng trạng thái của kênh relay đã chọn.'}
+                    </p>
+                  </div>
+                </div>
+
                 {hwPinsError && (
                   <p className="rounded-[9px] border border-[#f87171]/40 bg-[#2a1216] px-3 py-2 text-xs text-[#fecaca]">
                     {hwPinsError}
@@ -2729,7 +2782,7 @@ export default function App() {
 
                 {hwPinsSavedNotice && (
                   <p className="rounded-[9px] border border-[#1d6e52] bg-[#0e2d24]/70 px-3 py-2 text-xs text-[#34d399]">
-                    Đã gửi sơ đồ chân mới! ESP32-C3 sẽ tự lưu vào bộ nhớ Flash và khởi động lại sau 5–20 giây.
+                    Đã gửi cấu hình xuống ESP32-C3! Nếu chỉ đổi chế độ LED sẽ áp dụng ngay không cần khởi động lại; nếu đổi chân GPIO mạch tự khởi động lại sau 5–20 giây.
                   </p>
                 )}
 
@@ -2762,6 +2815,7 @@ export default function App() {
                               irTx: 1,
                               rfRx: 3,
                               rfTx: 10,
+                              ledMode: 'relay_any',
                             }
                           : prev
                       );

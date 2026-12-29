@@ -254,6 +254,11 @@
         "irTx": { "type": "integer", "minimum": -1, "maximum": 21 },
         "rfRx": { "type": "integer", "minimum": -1, "maximum": 21 },
         "rfTx": { "type": "integer", "minimum": -1, "maximum": 21 },
+        "ledMode": {
+          "type": "string",
+          "enum": ["relay_any", "relay_1", "relay_2", "relay_3", "relay_4", "wifi", "off"],
+          "description": "Onboard status LED (GPIO 8) behavior mode."
+        },
         "applyRev": { "type": "integer", "minimum": 0, "maximum": 10000000 },
         "updatedAt": {
           "type": "string",
