@@ -244,25 +244,32 @@ class _HomeShellState extends State<HomeShell> {
 
   Future<void> _init() async {
     await _api.loadConfig();
-    if (!_api.isFirebaseMode) {
-      final savedRooms = await _api.loadRoomsJson();
-      if (savedRooms != null && savedRooms.isNotEmpty) {
-        try {
-          final parsed = jsonDecode(savedRooms);
-          if (parsed is List && parsed.isNotEmpty) {
-            _customRooms = parsed
-                .whereType<Map>()
-                .map((e) => _RoomMeta.fromJson(Map<String, dynamic>.from(e)))
-                .where((r) => r.id.isNotEmpty)
-                .toList();
-          }
-        } catch (_) {}
-      }
-    } else {
+    final savedRooms = await _api.loadRoomsJson();
+    if (savedRooms != null && savedRooms.isNotEmpty) {
+      try {
+        final parsed = jsonDecode(savedRooms);
+        if (parsed is List && parsed.isNotEmpty) {
+          _customRooms = parsed
+              .whereType<Map>()
+              .map((e) => _RoomMeta.fromJson(Map<String, dynamic>.from(e)))
+              .where((r) => r.id.isNotEmpty)
+              .toList();
+        }
+      } catch (_) {}
+    } else if (_api.isFirebaseLinked) {
       _customRooms = [];
+    } else {
+      _customRooms = List<_RoomMeta>.from(_defaultEditableRooms);
     }
+
     if (_api.hasSavedSession) {
       await _refresh(silent: true);
+    } else {
+      final localDevs = await _api.loadLocalDevices();
+      _devices = localDevs;
+      _loggedIn = true;
+      _devicesLoaded = true;
+      _onboardingBypassed = localDevs.isNotEmpty;
     }
     if (mounted) setState(() => _booting = false);
   }
@@ -281,7 +288,7 @@ class _HomeShellState extends State<HomeShell> {
       final (devs, tuya) = await _api.fetchState();
       List<_RoomMeta>? nextRooms;
       List<HardwareNodeConfig>? nextHardware;
-      if (_api.isFirebaseMode) {
+      if (_api.isFirebaseLinked) {
         final remoteRooms = await _api.fetchRoomsFirebase();
         nextRooms = remoteRooms.map(_RoomMeta.fromRemote).toList();
         try {
@@ -408,7 +415,7 @@ class _HomeShellState extends State<HomeShell> {
     required String ip,
     required String ssid,
   }) async {
-    if (_api.isFirebaseMode) {
+    if (_api.isFirebaseLinked) {
       await _api.provisionDefaultEsp32HomeFirebase(
         nodeId: nodeId,
         board: board,
@@ -419,6 +426,13 @@ class _HomeShellState extends State<HomeShell> {
         seedHardware: true,
       );
       await _refresh(silent: true);
+    } else {
+      final seeded = await _api.provisionDefaultLocalDevices();
+      if (_customRooms.isEmpty) {
+        _customRooms = List<_RoomMeta>.from(_defaultEditableRooms);
+      }
+      _devices = seeded;
+      _devicesLoaded = true;
     }
     if (!mounted) return;
     setState(() {
@@ -941,7 +955,7 @@ class _HomeShellState extends State<HomeShell> {
 
     if (result == null) return;
 
-    if (_api.isFirebaseMode) {
+    if (_api.isFirebaseLinked) {
       try {
         final affectedIds = existing != null && existing.id != result.id
             ? _devices.where((d) => d.room == existing.id).map((d) => d.id).toList()
@@ -1020,7 +1034,7 @@ class _HomeShellState extends State<HomeShell> {
     final remaining = _customRooms.where((r) => r.id != room.id).toList();
     final fallbackRoom = remaining.isNotEmpty ? remaining.first.id : 'Khác';
 
-    if (_api.isFirebaseMode) {
+    if (_api.isFirebaseLinked) {
       try {
         final affectedIds = _devices
             .where((d) => d.room == room.id)
@@ -1350,24 +1364,34 @@ class _HomeShellState extends State<HomeShell> {
                         ),
                       actionTile(
                         icon: Icons.cloud_outlined,
-                        accent: _api.isFirebaseMode || _tuyaConnected
+                        accent: _api.isFirebaseLinked || _tuyaConnected
                             ? const Color(0xFF34D399)
-                            : const Color(0xFF94A3B8),
-                        title: _api.isFirebaseMode
-                            ? 'Đã kết nối Firebase'
-                            : 'Trạng thái Tuya',
-                        subtitle: _api.isFirebaseMode
+                            : const Color(0xFFF59E0B),
+                        title: _api.isFirebaseLinked
+                            ? 'Đã liên kết Firebase Cloud'
+                            : (_api.isFirebaseMode
+                                ? 'Chưa liên kết tài khoản Firebase'
+                                : 'Trạng thái Tuya'),
+                        subtitle: _api.isFirebaseLinked
                             ? (_api.firebaseEmail.isNotEmpty
                                 ? _api.firebaseEmail
                                 : 'Đồng bộ Cloud Firestore')
-                            : 'Chạm để đồng bộ lại thiết bị từ VPS',
-                        badge: _api.isFirebaseMode
+                            : (_api.isFirebaseMode
+                                ? 'Chạm để liên kết đồng bộ từ xa (tùy chọn)'
+                                : 'Chạm để đồng bộ lại thiết bị từ VPS'),
+                        badge: _api.isFirebaseLinked
                             ? 'Trực tuyến'
-                            : (_tuyaConnected ? 'Đã nối' : 'Chưa nối'),
-                        badgeColor: (_api.isFirebaseMode || _tuyaConnected)
+                            : (_api.isFirebaseMode
+                                ? 'Liên kết'
+                                : (_tuyaConnected ? 'Đã nối' : 'Chưa nối')),
+                        badgeColor: (_api.isFirebaseLinked || _tuyaConnected)
                             ? const Color(0xFF34D399)
-                            : const Color(0xFF94A3B8),
+                            : const Color(0xFFF59E0B),
                         onTap: () async {
+                          if (_api.isFirebaseMode && !_api.isFirebaseLinked) {
+                            setLocal(() => tab = 'ai');
+                            return;
+                          }
                           await _refresh();
                           if (ctx.mounted) setLocal(() {});
                         },
@@ -2204,6 +2228,124 @@ class _HomeShellState extends State<HomeShell> {
                             style: const TextStyle(fontWeight: FontWeight.w800),
                           ),
                         ),
+                      ] else if (modeDraft == 'firebase' && !_api.isFirebaseLinked) ...[
+                        const Text(
+                          'Đăng nhập Google một chạm để đồng bộ điều khiển từ xa qua Firebase Cloud Firestore (cần thêm mã SHA-1 từ GitHub Actions vào Firebase Console).',
+                          style: TextStyle(fontSize: 12, color: Color(0xFF8B9BB0), height: 1.4),
+                        ),
+                        const SizedBox(height: 10),
+                        FilledButton.icon(
+                          style: FilledButton.styleFrom(
+                            backgroundColor: Colors.white,
+                            foregroundColor: const Color(0xFF090D12),
+                            minimumSize: const Size.fromHeight(44),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(11)),
+                          ),
+                          onPressed: switchingMode
+                              ? null
+                              : () async {
+                                  setLocal(() {
+                                    switchingMode = true;
+                                    modeError = '';
+                                  });
+                                  try {
+                                    await _api.loginWithGoogle();
+                                    await _refresh();
+                                    if (_devices.isEmpty) {
+                                      await _api.provisionDefaultEsp32HomeFirebase(
+                                        createRooms: _customRooms.isEmpty,
+                                        createDevices: true,
+                                        seedHardware: false,
+                                      );
+                                      await _refresh(silent: true);
+                                    }
+                                    if (ctx.mounted) Navigator.pop(ctx);
+                                    _showSnack('Đã đăng nhập Google và liên kết Firebase Cloud!');
+                                  } catch (e) {
+                                    if (ctx.mounted) {
+                                      setLocal(() {
+                                        switchingMode = false;
+                                        modeError = e
+                                            .toString()
+                                            .replaceFirst('Exception: ', '');
+                                      });
+                                    }
+                                  }
+                                },
+                          icon: const Icon(Icons.login, size: 18),
+                          label: Text(
+                            switchingMode
+                                ? 'Đang đăng nhập...'
+                                : 'Đăng nhập bằng Google (1 chạm)',
+                            style: const TextStyle(fontWeight: FontWeight.w800),
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        const Text(
+                          'Hoặc dán Token kết nối từ bản Web (dự phòng khi chưa thêm SHA-1):',
+                          style: TextStyle(fontSize: 11.5, color: Color(0xFF64748B)),
+                        ),
+                        const SizedBox(height: 6),
+                        TextField(
+                          controller: fbSwitchTokenCtrl,
+                          obscureText: true,
+                          decoration: const InputDecoration(
+                            labelText: 'Token kết nối Firebase',
+                            hintText: 'Dán token từ bản Web',
+                            border: OutlineInputBorder(),
+                          ),
+                        ),
+                        if (modeError.isNotEmpty) ...[
+                          const SizedBox(height: 8),
+                          Text(
+                            modeError,
+                            style: const TextStyle(fontSize: 12, color: Color(0xFFFCA5A5)),
+                          ),
+                        ],
+                        const SizedBox(height: 10),
+                        OutlinedButton(
+                          style: OutlinedButton.styleFrom(
+                            minimumSize: const Size.fromHeight(40),
+                          ),
+                          onPressed: switchingMode
+                              ? null
+                              : () async {
+                                  setLocal(() {
+                                    switchingMode = true;
+                                    modeError = '';
+                                  });
+                                  try {
+                                    await _api.loginWithFirebaseToken(
+                                        fbSwitchTokenCtrl.text);
+                                    await _refresh();
+                                    if (_devices.isEmpty) {
+                                      await _api.provisionDefaultEsp32HomeFirebase(
+                                        createRooms: _customRooms.isEmpty,
+                                        createDevices: true,
+                                        seedHardware: false,
+                                      );
+                                      await _refresh(silent: true);
+                                    }
+                                    if (ctx.mounted) Navigator.pop(ctx);
+                                    _showSnack('Đã liên kết tài khoản Firebase Cloud!');
+                                  } catch (e) {
+                                    if (ctx.mounted) {
+                                      setLocal(() {
+                                        switchingMode = false;
+                                        modeError = e
+                                            .toString()
+                                            .replaceFirst('Exception: ', '');
+                                      });
+                                    }
+                                  }
+                                },
+                          child: Text(
+                            switchingMode
+                                ? 'Đang liên kết...'
+                                : 'Liên kết bằng Token',
+                            style: const TextStyle(fontWeight: FontWeight.w700),
+                          ),
+                        ),
                       ] else if (modeDraft == 'firebase') ...[
                         const Text(
                           'Ứng dụng đang đồng bộ trực tiếp qua Firebase Cloud Firestore (mặc định, không cần VPS).',
@@ -2746,21 +2888,21 @@ class _HomeShellState extends State<HomeShell> {
           pairBundle: _api.pairBundle,
           uid: _api.firebaseUid,
           isFirebaseMode: _api.isFirebaseMode,
-          onLogout: () async {
-            await _api.logout();
-            if (!mounted) return;
-            setState(() {
-              _loggedIn = false;
-              _devicesLoaded = false;
-              _onboardingBypassed = false;
-              _devices = [];
-              _hardwareNodes = [];
-              _customRooms = _api.isFirebaseMode
-                  ? []
-                  : List<_RoomMeta>.from(_defaultEditableRooms);
-              _selectedRoom = 'Tất cả';
-            });
-          },
+          onLogout: _api.isFirebaseLinked
+              ? () async {
+                  await _api.logout();
+                  if (!mounted) return;
+                  setState(() {
+                    _loggedIn = false;
+                    _devicesLoaded = false;
+                    _onboardingBypassed = false;
+                    _devices = [];
+                    _hardwareNodes = [];
+                    _customRooms = List<_RoomMeta>.from(_defaultEditableRooms);
+                    _selectedRoom = 'Tất cả';
+                  });
+                }
+              : null,
           onProvisionComplete: _handleProvisionComplete,
         ),
       );

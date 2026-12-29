@@ -39,7 +39,7 @@ jobs:
       - name: Ensure Android platform and permissions
         run: |
           if [ ! -d "android" ]; then
-            flutter create --platforms=android .
+            flutter create --platforms=android --org com.mtmnsmart --project-name quangia_nha .
           fi
           python3 - <<'PY'
           import re
@@ -85,6 +85,108 @@ jobs:
           print("AndroidManifest.xml updated OK")
           PY
 
+      - name: Configure optional fixed release keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ] && [ -n "$KEYSTORE_PASS" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASS" ]; then
+            echo "$KEYSTORE_B64" | base64 --decode > android/app/upload-keystore.jks
+            cat > android/key.properties <<EOF
+          storePassword=$KEYSTORE_PASS
+          keyPassword=$KEY_PASS
+          keyAlias=$KEY_ALIAS
+          storeFile=upload-keystore.jks
+          EOF
+            python3 - <<'PY'
+          from pathlib import Path
+
+          kts = Path("android/app/build.gradle.kts")
+          groovy = Path("android/app/build.gradle")
+
+          if kts.exists():
+              text = kts.read_text(encoding="utf-8")
+              if "key.properties" not in text:
+                  header = '''import java.util.Properties
+          import java.io.FileInputStream
+
+          val keystoreProperties = Properties()
+          val keystorePropertiesFile = rootProject.file("key.properties")
+          if (keystorePropertiesFile.exists()) {
+              keystoreProperties.load(FileInputStream(keystorePropertiesFile))
+          }
+
+          '''
+                  text = header + text
+                  signing_block = '''    signingConfigs {
+                  create("release") {
+                      if (keystorePropertiesFile.exists()) {
+                          keyAlias = keystoreProperties.getProperty("keyAlias")
+                          keyPassword = keystoreProperties.getProperty("keyPassword")
+                          storeFile = file(keystoreProperties.getProperty("storeFile"))
+                          storePassword = keystoreProperties.getProperty("storePassword")
+                      }
+                  }
+              }
+
+              buildTypes {'''
+                  text = text.replace("    buildTypes {", signing_block, 1)
+                  text = text.replace(
+                      'signingConfig = signingConfigs.getByName("debug")',
+                      'signingConfig = if (keystorePropertiesFile.exists()) signingConfigs.getByName("release") else signingConfigs.getByName("debug")',
+                  )
+                  kts.write_text(text, encoding="utf-8")
+              print("Configured release signing in build.gradle.kts")
+          elif groovy.exists():
+              text = groovy.read_text(encoding="utf-8")
+              if "key.properties" not in text:
+                  header = '''def keystoreProperties = new Properties()
+          def keystorePropertiesFile = rootProject.file('key.properties')
+          if (keystorePropertiesFile.exists()) {
+              keystoreProperties.load(new FileInputStream(keystorePropertiesFile))
+          }
+
+          '''
+                  text = header + text
+                  signing_block = '''    signingConfigs {
+                  release {
+                      if (keystorePropertiesFile.exists()) {
+                          keyAlias keystoreProperties['keyAlias']
+                          keyPassword keystoreProperties['keyPassword']
+                          storeFile file(keystoreProperties['storeFile'])
+                          storePassword keystoreProperties['storePassword']
+                      }
+                  }
+              }
+
+              buildTypes {'''
+                  text = text.replace("    buildTypes {", signing_block, 1)
+                  text = text.replace(
+                      "signingConfig signingConfigs.debug",
+                      "signingConfig keystorePropertiesFile.exists() ? signingConfigs.release : signingConfigs.debug",
+                  )
+                  groovy.write_text(text, encoding="utf-8")
+              print("Configured release signing in build.gradle")
+          PY
+            echo "SIGNING_MODE=fixed_release_keystore" >> "$GITHUB_ENV"
+          else
+            echo "No release keystore secrets found; using default debug signing for this build."
+            echo "SIGNING_MODE=debug_ephemeral" >> "$GITHUB_ENV"
+          fi
+
+      - name: Write optional google-services.json from secret
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            printf '%s' "$GOOGLE_SERVICES_JSON" > android/app/google-services.json
+            echo "google-services.json written from secret."
+          else
+            echo "GOOGLE_SERVICES_JSON secret not set (optional)."
+          fi
+
       - name: Install packages and generate launcher icon (if configured)
         run: |
           flutter pub get
@@ -93,7 +195,39 @@ jobs:
           fi
 
       - name: Build release APK
-        run: flutter build apk --release
+        env:
+          GOOGLE_WEB_CLIENT_ID: ${{ secrets.GOOGLE_WEB_CLIENT_ID }}
+        run: |
+          if [ -n "$GOOGLE_WEB_CLIENT_ID" ]; then
+            flutter build apk --release --dart-define="GOOGLE_WEB_CLIENT_ID=$GOOGLE_WEB_CLIENT_ID"
+          else
+            flutter build apk --release
+          fi
+
+      - name: Print APK package name, SHA-1, and SHA-256
+        run: |
+          APK_PATH="build/app/outputs/flutter-apk/app-release.apk"
+          APP_ID=$(grep -oE 'applicationId\s*=?\s*"[^"]+"' android/app/build.gradle* 2>/dev/null | head -n1 | grep -oE '"[^"]+"' | tr -d '"' || echo "com.mtmnsmart.quangia_nha")
+          CERT_OUT=$(keytool -printcert -jarfile "$APK_PATH" || true)
+          SHA1=$(echo "$CERT_OUT" | awk '/SHA1:/ {print $2; exit}')
+          SHA256=$(echo "$CERT_OUT" | awk '/SHA256:/ {print $2; exit}')
+          echo "========================================"
+          echo "Android package (applicationId): $APP_ID"
+          echo "Signing mode: $SIGNING_MODE"
+          echo "SHA-1:   $SHA1"
+          echo "SHA-256: $SHA256"
+          echo "========================================"
+          {
+            echo "### Android Firebase Setup Info"
+            echo "- **Package name (applicationId):** \`$APP_ID\`"
+            echo "- **Signing mode:** \`$SIGNING_MODE\`"
+            echo "- **SHA-1:** \`${SHA1:-unavailable}\`"
+            echo "- **SHA-256:** \`${SHA256:-unavailable}\`"
+            if [ "$SIGNING_MODE" = "debug_ephemeral" ]; then
+              echo ""
+              echo "> Add \`ANDROID_KEYSTORE_BASE64\`, \`ANDROID_KEYSTORE_PASSWORD\`, \`ANDROID_KEY_ALIAS\`, and \`ANDROID_KEY_PASSWORD\` to GitHub Secrets so this SHA-1 stays fixed across future builds."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4

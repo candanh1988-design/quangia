@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:google_sign_in/google_sign_in.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -162,6 +163,8 @@ class ApiService {
   static const firebaseDatabaseId =
       'ai-studio-qungianh-f359b8fa-8fda-4f6e-bce5-04e21b7394d5';
   static const firebaseApiKey = 'AIzaSyAECUaxPILmlsvYEYRmMb9rEY_UDD0mVjs';
+  static const googleWebClientId =
+      String.fromEnvironment('GOOGLE_WEB_CLIENT_ID', defaultValue: '');
 
   static String get firestoreRoot =>
       'https://firestore.googleapis.com/v1/projects/$firebaseProjectId/databases/$firebaseDatabaseId/documents';
@@ -182,6 +185,7 @@ class ApiService {
   static const _kApiKey = 'qg_assistant_api_key';
   static const _kNodeId = 'qg_node_id';
   static const _kRooms = 'qg_custom_rooms_v1';
+  static const _kLocalDevices = 'qg_local_devices_v1';
 
   String connectionMode = 'firebase'; // 'firebase' hoặc 'vps'
   String firebaseRefreshToken = '';
@@ -197,6 +201,8 @@ class ApiService {
   String nodeId = 'esp32_s3_phong_ngu';
 
   bool get isFirebaseMode => connectionMode != 'vps';
+
+  bool get isFirebaseLinked => isFirebaseMode && firebaseRefreshToken.isNotEmpty;
 
   bool get hasSavedSession => isFirebaseMode
       ? firebaseRefreshToken.isNotEmpty
@@ -236,6 +242,75 @@ class ApiService {
   Future<void> saveRoomsJson(String jsonStr) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_kRooms, jsonStr);
+  }
+
+  Future<List<HomeDevice>> loadLocalDevices() async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(_kLocalDevices);
+    if (raw == null || raw.isEmpty) return [];
+    try {
+      final parsed = jsonDecode(raw);
+      if (parsed is List) {
+        return parsed
+            .whereType<Map>()
+            .map((e) => HomeDevice.fromJson(Map<String, dynamic>.from(e)))
+            .where((d) => d.id.isNotEmpty)
+            .toList();
+      }
+    } catch (_) {}
+    return [];
+  }
+
+  Future<void> saveLocalDevices(List<HomeDevice> devs) async {
+    final prefs = await SharedPreferences.getInstance();
+    final list = devs
+        .map((d) => {
+              'id': d.id,
+              'name': d.name,
+              'room': d.room,
+              'kind': d.kind,
+              'state': d.isOn ? 'on' : 'off',
+              'source': d.source,
+              'online': d.online,
+            })
+        .toList();
+    await prefs.setString(_kLocalDevices, jsonEncode(list));
+  }
+
+  Future<List<HomeDevice>> provisionDefaultLocalDevices() async {
+    final existing = await loadLocalDevices();
+    if (existing.isNotEmpty) return existing;
+    final defaults = [
+      HomeDevice(
+        id: 'quat_phong_ngu',
+        name: 'QUẠT',
+        room: 'Phòng ngủ',
+        kind: 'fan',
+        isOn: false,
+        source: 'esp32',
+        online: true,
+      ),
+      HomeDevice(
+        id: 'den_phong_ngu',
+        name: 'ĐÈN',
+        room: 'Phòng ngủ',
+        kind: 'light',
+        isOn: false,
+        source: 'esp32',
+        online: true,
+      ),
+      HomeDevice(
+        id: 'den_ngu',
+        name: 'ĐÈN NGỦ',
+        room: 'Phòng ngủ',
+        kind: 'light',
+        isOn: false,
+        source: 'esp32',
+        online: true,
+      ),
+    ];
+    await saveLocalDevices(defaults);
+    return defaults;
   }
 
   Future<void> saveBaseUrl(String url) async {
@@ -320,6 +395,94 @@ class ApiService {
     }
     await setConnectionMode('firebase');
     await _exchangeRefreshToken(cleanToken);
+    await _ensureUserProfileDoc();
+  }
+
+  Future<void> loginWithGoogle() async {
+    final googleSignIn = GoogleSignIn(
+      scopes: const ['email', 'profile'],
+      serverClientId: googleWebClientId.isNotEmpty ? googleWebClientId : null,
+    );
+    GoogleSignInAccount? account;
+    try {
+      account = await googleSignIn.signIn();
+    } catch (e) {
+      final msg = e.toString();
+      if (msg.contains('10') ||
+          msg.contains('DEVELOPER_ERROR') ||
+          msg.contains('sign_in_failed')) {
+        throw Exception(
+          'Chưa đăng ký mã SHA-1 hoặc package name của APK vào Firebase Console. Hãy xem SHA-1 trong mục Actions trên GitHub rồi thêm vào Firebase Console.',
+        );
+      }
+      throw Exception('Lỗi đăng nhập Google: $msg');
+    }
+    if (account == null) {
+      throw Exception('Đã hủy đăng nhập Google.');
+    }
+
+    final gAuth = await account.authentication;
+    final idTok = gAuth.idToken ?? '';
+    final accessTok = gAuth.accessToken ?? '';
+    if (idTok.isEmpty && accessTok.isEmpty) {
+      throw Exception(
+        'Không nhận được token Google. Hãy kiểm tra lại SHA-1 / Web Client ID trong Firebase Console.',
+      );
+    }
+
+    final postBody = idTok.isNotEmpty
+        ? 'id_token=${Uri.encodeQueryComponent(idTok)}&providerId=google.com'
+        : 'access_token=${Uri.encodeQueryComponent(accessTok)}&providerId=google.com';
+
+    final uri = Uri.parse(
+      'https://identitytoolkit.googleapis.com/v1/accounts:signInWithIdp?key=$firebaseApiKey',
+    );
+    final resp = await http
+        .post(
+          uri,
+          headers: {'Content-Type': 'application/json'},
+          body: jsonEncode({
+            'postBody': postBody,
+            'requestUri': 'http://localhost',
+            'returnIdpCredential': true,
+            'returnSecureToken': true,
+          }),
+        )
+        .timeout(const Duration(seconds: 15));
+
+    if (resp.statusCode != 200) {
+      final err = _extractFirestoreError(resp.bodyBytes);
+      throw Exception(
+        'Đăng nhập Firebase bằng Google thất bại (${resp.statusCode})${err != null ? ': $err' : ''}.',
+      );
+    }
+
+    final data = jsonDecode(utf8.decode(resp.bodyBytes)) as Map<String, dynamic>;
+    final fbIdToken = (data['idToken'] ?? '').toString();
+    final fbRefresh = (data['refreshToken'] ?? '').toString();
+    final uid = (data['localId'] ?? '').toString();
+    final expiresIn =
+        int.tryParse((data['expiresIn'] ?? '3600').toString()) ?? 3600;
+    final email = (data['email'] ?? account.email).toString();
+    if (fbIdToken.isEmpty || fbRefresh.isEmpty || uid.isEmpty) {
+      throw Exception('Phản hồi xác thực Google/Firebase không đầy đủ.');
+    }
+
+    final claims = _decodeJwtPayload(fbIdToken);
+    if (claims['email_verified'] != true) {
+      throw Exception('Tài khoản Google này chưa xác minh email.');
+    }
+
+    await setConnectionMode('firebase');
+    final expiryMs =
+        DateTime.now().millisecondsSinceEpoch + (expiresIn * 1000);
+    await _saveFirebaseSession(
+      refreshToken: fbRefresh,
+      idToken: fbIdToken,
+      expiryMs: expiryMs,
+      uid: uid,
+      email: email,
+    );
     await _ensureUserProfileDoc();
   }
 
@@ -568,6 +731,9 @@ class ApiService {
 
   Future<void> logout() async {
     if (isFirebaseMode) {
+      try {
+        await GoogleSignIn().signOut();
+      } catch (_) {}
       await _clearFirebaseSession();
       return;
     }
@@ -582,6 +748,9 @@ class ApiService {
   }
 
   Future<(List<HomeDevice>, bool)> fetchState() async {
+    if (isFirebaseMode && !isFirebaseLinked) {
+      return (await loadLocalDevices(), false);
+    }
     if (isFirebaseMode) {
       await _ensureUserProfileDoc();
       final token = await _ensureFreshIdToken();
@@ -638,7 +807,7 @@ class ApiService {
   }
 
   Future<List<RemoteRoom>> fetchRoomsFirebase() async {
-    if (!isFirebaseMode) return [];
+    if (!isFirebaseLinked) return [];
     final token = await _ensureFreshIdToken();
     final uri =
         Uri.parse('$firestoreRoot/users/$firebaseUid/rooms?pageSize=30');
@@ -1095,6 +1264,24 @@ class ApiService {
   }
 
   Future<void> setDevice(String id, bool on) async {
+    if (isFirebaseMode && !isFirebaseLinked) {
+      final devs = await loadLocalDevices();
+      final next = devs
+          .map((d) => d.id == id
+              ? HomeDevice(
+                  id: d.id,
+                  name: d.name,
+                  room: d.room,
+                  kind: d.kind,
+                  isOn: on,
+                  source: d.source,
+                  online: d.online,
+                )
+              : d)
+          .toList();
+      await saveLocalDevices(next);
+      return;
+    }
     if (isFirebaseMode) {
       await _commitWrites([
         {
@@ -1129,6 +1316,20 @@ class ApiService {
   }
 
   Future<void> addDevice(String name, String room, String kind) async {
+    if (isFirebaseMode && !isFirebaseLinked) {
+      final devs = await loadLocalDevices();
+      devs.add(HomeDevice(
+        id: _makeDocId('dev'),
+        name: name,
+        room: room,
+        kind: kind,
+        isOn: false,
+        source: 'esp32',
+        online: true,
+      ));
+      await saveLocalDevices(devs);
+      return;
+    }
     if (isFirebaseMode) {
       final newId = _makeDocId('dev');
       await _commitWrites([
@@ -1171,6 +1372,24 @@ class ApiService {
 
   Future<void> renameDevice(
       String id, String name, String room, String kind) async {
+    if (isFirebaseMode && !isFirebaseLinked) {
+      final devs = await loadLocalDevices();
+      final next = devs
+          .map((d) => d.id == id
+              ? HomeDevice(
+                  id: d.id,
+                  name: name,
+                  room: room,
+                  kind: kind,
+                  isOn: d.isOn,
+                  source: d.source,
+                  online: d.online,
+                )
+              : d)
+          .toList();
+      await saveLocalDevices(next);
+      return;
+    }
     if (isFirebaseMode) {
       await _commitWrites([
         {
@@ -1214,6 +1433,12 @@ class ApiService {
   }
 
   Future<void> deleteDevice(String id) async {
+    if (isFirebaseMode && !isFirebaseLinked) {
+      final devs = await loadLocalDevices();
+      devs.removeWhere((d) => d.id == id);
+      await saveLocalDevices(devs);
+      return;
+    }
     if (isFirebaseMode) {
       final token = await _ensureFreshIdToken();
       final uri =

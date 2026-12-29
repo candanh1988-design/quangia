@@ -2214,12 +2214,16 @@ void setup() {
   }
 #endif
 
-  initWebPortalRoutes();
-  setupBle();
+  // Initialize WiFi stack before starting WebServer (avoids lwIP crash on ESP32-C3)
   if (needsProvisioning()) {
     startSetupAp();
+  } else {
+    WiFi.mode(WIFI_STA);
+    WiFi.setTxPower(WIFI_POWER_11dBm);
   }
   startWiFiConnection();
+  initWebPortalRoutes();
+  setupBle();
 
   Serial.println("[READY] ESP32-C3 Super Mini san sang! BLE: MTMN-SMART | Web config: /pins");
 }
