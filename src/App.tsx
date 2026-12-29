@@ -20,6 +20,7 @@ import {
   Sofa,
   Sparkles,
   Sun,
+  Moon,
   Trash2,
   TreePine,
   Tv,
@@ -431,6 +432,17 @@ export default function App() {
   const [lastUpdated, setLastUpdated] = useState<string>(() => formatClock(new Date()));
   const [refreshing, setRefreshing] = useState(false);
   const [seedingSample, setSeedingSample] = useState(false);
+  const [theme, setTheme] = useState<'dark' | 'light'>(() => {
+    return (localStorage.getItem('mtmn_theme') as 'dark' | 'light') || 'dark';
+  });
+
+  const toggleTheme = () => {
+    setTheme((prev) => {
+      const next = prev === 'dark' ? 'light' : 'dark';
+      localStorage.setItem('mtmn_theme', next);
+      return next;
+    });
+  };
 
   // PWA install prompt
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
@@ -1478,7 +1490,9 @@ export default function App() {
   }
 
   return (
-    <div className="relative min-h-screen overflow-x-clip bg-[#070a0f] text-[#eef2f6]">
+    <div className={`relative min-h-screen overflow-x-clip transition-colors duration-300 ${
+      theme === 'light' ? 'bg-[#f4f6f9] text-[#0f172a]' : 'bg-[#070a0f] text-[#eef2f6]'
+    }`}>
       {/* Subtle full-viewport twilight room ambience */}
       <div className="pointer-events-none fixed inset-0 z-0 overflow-hidden" aria-hidden="true">
         {uniqueRoomImages.map((src) => (
@@ -1487,12 +1501,16 @@ export default function App() {
             src={src}
             alt=""
             className={`absolute inset-0 h-full w-full scale-110 object-cover transition-opacity duration-700 ${
-              activeRoom.image === src ? 'opacity-28' : 'opacity-0'
+              activeRoom.image === src ? (theme === 'light' ? 'opacity-15' : 'opacity-28') : 'opacity-0'
             }`}
           />
         ))}
         <div className="absolute inset-0 bg-[radial-gradient(900px_480px_at_50%_-80px,rgba(15,23,34,0.68),transparent_72%)]" />
-        <div className="absolute inset-0 bg-[linear-gradient(180deg,rgba(7,10,15,0.92)_0%,rgba(7,10,15,0.95)_84%,rgba(7,10,15,0.55)_100%)]" />
+        <div className={`absolute inset-0 ${
+          theme === 'light'
+            ? 'bg-[linear-gradient(180deg,rgba(244,246,249,0.92)_0%,rgba(244,246,249,0.95)_84%,rgba(244,246,249,0.65)_100%)]'
+            : 'bg-[linear-gradient(180deg,rgba(7,10,15,0.92)_0%,rgba(7,10,15,0.95)_84%,rgba(7,10,15,0.55)_100%)]'
+        }`} />
       </div>
 
       {/* Main centered shell */}
@@ -1577,10 +1595,28 @@ export default function App() {
 
             <button
               type="button"
+              onClick={toggleTheme}
+              aria-label="Đổi giao diện Sáng / Tối"
+              title={theme === 'dark' ? 'Chuyển sang giao diện Sáng' : 'Chuyển sang giao diện Tối'}
+              className={`inline-flex h-[36px] w-[36px] shrink-0 items-center justify-center rounded-[10px] border transition-colors sm:h-[38px] sm:w-[38px] ${
+                theme === 'light'
+                  ? 'border-[#cbd5e1] bg-white text-[#0f172a] hover:border-[#f59e0b]'
+                  : 'border-[#232f3e] bg-[#10161e]/90 text-[#e2e8f0] hover:border-[#f59e0b]/60 hover:text-white'
+              }`}
+            >
+              {theme === 'dark' ? <Sun className="h-4 w-4 text-[#f59e0b]" /> : <Moon className="h-4 w-4 text-[#3b82f6]" />}
+            </button>
+
+            <button
+              type="button"
               onClick={() => openSettingsModal('general')}
               aria-label="Cấu hình"
               title="Cấu hình"
-              className="inline-flex h-[36px] shrink-0 items-center justify-center gap-1.5 rounded-[10px] border border-[#232f3e] bg-[#10161e]/90 px-2.5 text-[12.5px] font-semibold text-[#e2e8f0] transition-colors hover:border-[#f59e0b]/60 hover:text-white sm:h-[38px] sm:px-3"
+              className={`inline-flex h-[36px] shrink-0 items-center justify-center gap-1.5 rounded-[10px] border px-2.5 text-[12.5px] font-semibold transition-colors sm:h-[38px] sm:px-3 ${
+                theme === 'light'
+                  ? 'border-[#cbd5e1] bg-white text-[#0f172a] hover:border-[#f59e0b]'
+                  : 'border-[#232f3e] bg-[#10161e]/90 text-[#e2e8f0] hover:border-[#f59e0b]/60 hover:text-white'
+              }`}
             >
               <Settings className="h-4 w-4 text-[#f59e0b]" />
               <span className="hidden sm:inline">Cấu hình</span>
