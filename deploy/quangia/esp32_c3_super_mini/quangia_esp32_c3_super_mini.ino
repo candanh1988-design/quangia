@@ -724,6 +724,7 @@ void startWiFiConnection() {
   if (!hasValidWifiConfig()) return;
   WiFi.mode(setupApActive ? WIFI_AP_STA : WIFI_STA);
   WiFi.setAutoReconnect(true);
+  WiFi.setSleep(true);
   WiFi.begin(cfgWifiSsid.c_str(), cfgWifiPass.c_str());
   WiFi.setTxPower(WIFI_POWER_11dBm);
   wifiConnecting = true;
@@ -1210,6 +1211,7 @@ void setup() {
     startSetupAp();
   } else {
     WiFi.mode(WIFI_STA);
+    WiFi.setSleep(true);
     WiFi.setTxPower(WIFI_POWER_11dBm);
   }
 
