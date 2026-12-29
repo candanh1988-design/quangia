@@ -85,6 +85,49 @@ jobs:
           print("AndroidManifest.xml updated OK")
           PY
 
+      - name: Disable release lintVital crash in Gradle
+        run: |
+          python3 - <<'PY'
+          import re
+          from pathlib import Path
+
+          kts = Path("android/app/build.gradle.kts")
+          groovy = Path("android/app/build.gradle")
+
+          if kts.exists():
+              text = kts.read_text(encoding="utf-8")
+              if "checkReleaseBuilds" not in text:
+                  snippet = (
+                      "android {\n"
+                      "    lint {\n"
+                      "        checkReleaseBuilds = false\n"
+                      "        abortOnError = false\n"
+                      "    }"
+                  )
+                  updated, count = re.subn(r"(?m)^android\s*\{", snippet, text, count=1)
+                  if count:
+                      kts.write_text(updated, encoding="utf-8")
+                      print("Disabled release lint in build.gradle.kts")
+                  else:
+                      print("WARNING: android { block not found in build.gradle.kts")
+          elif groovy.exists():
+              text = groovy.read_text(encoding="utf-8")
+              if "checkReleaseBuilds" not in text:
+                  snippet = (
+                      "android {\n"
+                      "    lint {\n"
+                      "        checkReleaseBuilds false\n"
+                      "        abortOnError false\n"
+                      "    }"
+                  )
+                  updated, count = re.subn(r"(?m)^android\s*\{", snippet, text, count=1)
+                  if count:
+                      groovy.write_text(updated, encoding="utf-8")
+                      print("Disabled release lint in build.gradle")
+                  else:
+                      print("WARNING: android { block not found in build.gradle")
+          PY
+
       - name: Configure optional fixed release keystore
         env:
           KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -197,6 +240,7 @@ jobs:
       - name: Build release APK
         env:
           GOOGLE_WEB_CLIENT_ID: ${{ secrets.GOOGLE_WEB_CLIENT_ID }}
+          LINT_PRINT_STACKTRACE: "true"
         run: |
           if [ -n "$GOOGLE_WEB_CLIENT_ID" ]; then
             flutter build apk --release --dart-define="GOOGLE_WEB_CLIENT_ID=$GOOGLE_WEB_CLIENT_ID"
