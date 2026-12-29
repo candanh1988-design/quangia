@@ -5,10 +5,10 @@
  * Sơ đồ chân phần cứng CỐ ĐỊNH (an toàn tuyệt đối, không xung đột Boot/Flash/USB):
  *   - Relay 1 (k1):           GPIO 3 (Active LOW — Relay Opto cách ly)
  *   - Relay 2 (k2):           GPIO 4 (Active LOW — Relay Opto cách ly)
- *   - Cảm ứng TTP223 #1:      GPIO 5 (Active HIGH) -> Đảo Relay 1 (k1)
- *   - Cảm ứng TTP223 #2:      GPIO 6 (Active HIGH) -> Đảo Relay 2 (k2)
+ *   - Cảm ứng TTP223 #1:      GPIO 5 (Active HIGH) -> Chạm ngắn: đảo Relay 1 (k1) | Giữ 5s: tắt/mở 2 relay báo hiệu & khôi phục cài đặt WiFi/BLE
+ *   - Cảm ứng TTP223 #2:      GPIO 6 (Active HIGH) -> Chạm ngắn: đảo Relay 2 (k2) | Giữ 5s: tắt/mở 2 relay báo hiệu & khôi phục cài đặt WiFi/BLE
  *   - Đèn LED báo trạng thái: GPIO 8 (Active LOW — nháy nhanh tìm WiFi, nháy chậm khi có mạng, nháy 180ms khi bấm nút)
- *   - Nút BOOT trên mạch:     GPIO 9 (Bấm nhanh: đảo Relay 1; Giữ 2.5s: mở WiFi & BLE cài đặt; Giữ 6.5s: xóa cấu hình)
+ *   - Nút BOOT trên mạch:     GPIO 9 (Bấm nhanh: đảo Relay 1; Giữ 2.5s: mở WiFi & BLE cài đặt; Giữ 6.5s: khôi phục & xóa cấu hình)
  *   - Cổng USB Serial CDC:    GPIO 18 / 19
  *
  * Tính năng chống mất đồng bộ khi mất mạng (relayDirty flag):
@@ -17,9 +17,10 @@
  *   - Ngay khi có mạng WiFi & Firebase trở lại: ESP32 ưu tiên đẩy trạng thái công tắc vật lý lên Firestore trước,
  *     tránh bị app ghi đè ngược về trạng thái cũ.
  *
- * Tiết kiệm dòng & nhiệt độ:
+ * Tiết kiệm dòng, nhiệt độ & ổn định kết nối:
+ *   - WiFi Modem Sleep bật (bắt buộc để WiFi + BLE chạy ổn định cùng nhau và giảm nhiệt).
  *   - Bluetooth BLE tự động tắt hoàn toàn sau khi đã kết nối ổn định với app và Firebase.
- *   - Công suất WiFi 11dBm giúp mạch chạy mát, ổn định với anten gốm.
+ *   - Công suất WiFi 13dBm & BLE +3dBm cân bằng tầm phủ sóng và nhiệt độ mạch.
  *
  * Thiết lập trong Arduino IDE (menu Tools):
  *   - Board:            ESP32C3 Dev Module
@@ -148,15 +149,21 @@ unsigned long lastLedMs = 0;
 bool ledPhase = false;
 bool ledPulseActive = false;
 unsigned long ledPulseUntilMs = 0;
+bool touchHoldVisualActive = false;
 
+constexpr wifi_power_t WIFI_TX_POWER            = WIFI_POWER_13dBm;
 constexpr unsigned long WIFI_RETRY_MS           = 15000;
-constexpr unsigned long HW_SYNC_INTERVAL_MS      = 10000;
-constexpr unsigned long HW_HEARTBEAT_MS          = 10000;
-constexpr unsigned long BLE_FALLBACK_START_MS    = 30000;
-constexpr unsigned long BLE_OFFLINE_REOPEN_MS    = 60000;
-constexpr unsigned long BLE_REBOOT_REOPEN_MS     = 120000;
-constexpr unsigned long BLE_IDLE_SHUTDOWN_MS     = 15000;
-constexpr unsigned long BLE_CONNECTED_MAX_HOLD_MS = 45000;
+constexpr unsigned long HW_SYNC_INTERVAL_MS     = 10000;
+constexpr unsigned long HW_HEARTBEAT_MS         = 10000;
+constexpr unsigned long TOUCH_DEBOUNCE_PRESS_MS   = 50;
+constexpr unsigned long TOUCH_DEBOUNCE_RELEASE_MS = 80;
+constexpr unsigned long TOUCH_HOLD_VISUAL_MS      = 1500;
+constexpr unsigned long TOUCH_HOLD_RESET_MS       = 5000;
+constexpr unsigned long BLE_FALLBACK_START_MS     = 30000;
+constexpr unsigned long BLE_OFFLINE_REOPEN_MS     = 60000;
+constexpr unsigned long BLE_REBOOT_REOPEN_MS      = 120000;
+constexpr unsigned long BLE_IDLE_SHUTDOWN_MS      = 20000;
+constexpr unsigned long BLE_CONNECTED_MAX_HOLD_MS = 90000;
 
 // Nút BOOT vật lý (GPIO 9)
 bool btnPrevLow = false;
@@ -181,8 +188,12 @@ BLECharacteristic* bleTxChar = nullptr;
 bool bleActive = false;
 bool bleWasDeinit = false;
 bool forceBleOnBoot = false;
-bool bleClientConnected = false;
-bool bleShouldRestartAdv = false;
+volatile bool bleClientConnected = false;
+volatile bool bleJustConnected = false;
+volatile bool bleJustDisconnected = false;
+volatile bool bleShouldRestartAdv = false;
+unsigned long bleRestartAdvAtMs = 0;
+bool bleScanRequested = false;
 String bleIsrRxQueue;
 String bleStreamBuf;
 unsigned long bleLastRxMs = 0;
@@ -194,7 +205,10 @@ void shutdownBleCompletely();
 void ensureBleEnabled(bool allowReboot);
 void startSetupAp();
 void stopSetupAp();
+void sendBleNotify(const String& json);
 void notifyBleStatus();
+void runBleWifiScan();
+void performResetToPairing(const char* reason);
 bool setRelayById(const char* id, bool on, bool markDirty = true, bool persist = true);
 bool toggleRelayById(const char* id, bool markDirty = true);
 bool pushPendingRelayStatesToFirestore();
@@ -224,6 +238,16 @@ void triggerLedPulse(unsigned long durationMs = 180) {
 }
 
 void updateStatusLed(unsigned long now) {
+  // Khi người dùng đang giữ phím cảm ứng chờ khôi phục: nháy LED rất nhanh (70ms) để báo hiệu
+  if (touchHoldVisualActive) {
+    if (now - lastLedMs >= 70) {
+      lastLedMs = now;
+      ledPhase = !ledPhase;
+    }
+    setStatusLed(ledPhase);
+    return;
+  }
+
   if (cfgLedMode == "off") {
     ledPulseActive = false;
     setStatusLed(false);
@@ -321,6 +345,8 @@ void loadSavedState() {
     TOUCH_BTNS[i].stableActive = false;
     TOUCH_BTNS[i].lastChangeMs = 0;
     TOUCH_BTNS[i].lastToggleMs = 0;
+    TOUCH_BTNS[i].pressStartMs = 0;
+    TOUCH_BTNS[i].longPressHandled = false;
   }
 
   forceBleOnBoot = prefs.getBool("force_ble", false);
@@ -369,9 +395,52 @@ bool toggleRelayById(const char* id, bool markDirty) {
   return false;
 }
 
-// ======== XỬ LÝ NÚT CẢM ỨNG VẬT LÝ ========
+// Khôi phục mạch về chế độ ghép đôi WiFi + BLE kèm nhấp tắt/mở cả 2 relay báo hiệu rõ ràng
+void performResetToPairing(const char* reason) {
+  Serial.printf("[RESET] %s -> Tat/mo 2 relay bao hieu, xoa cau hinh & khoi phuc ghep doi!\n", reason);
+
+  // Báo hiệu vật lý không thể nhầm lẫn: tắt cả 2 -> bật cả 2 -> tắt cả 2 (kêu tách-tách rõ ràng dù trước đó bật hay tắt)
+  for (size_t i = 0; i < RELAY_COUNT; i++) {
+    RELAYS[i].state = false;
+    writeRelayPin(RELAYS[i].gpio, RELAYS[i].activeLow, false);
+  }
+  setStatusLed(true);
+  delay(280);
+
+  for (size_t i = 0; i < RELAY_COUNT; i++) {
+    RELAYS[i].state = true;
+    writeRelayPin(RELAYS[i].gpio, RELAYS[i].activeLow, true);
+  }
+  setStatusLed(false);
+  delay(400);
+
+  for (size_t i = 0; i < RELAY_COUNT; i++) {
+    RELAYS[i].state = false;
+    writeRelayPin(RELAYS[i].gpio, RELAYS[i].activeLow, false);
+  }
+  setStatusLed(true);
+  delay(280);
+  setStatusLed(false);
+  delay(120);
+  setStatusLed(true);
+  delay(120);
+  setStatusLed(false);
+
+  // Nếu có điện thoại đang nối BLE thì gửi trạng thái cuối cùng trước khi khởi động lại
+  notifyBleStatus();
+
+  // Xóa sạch WiFi, UID/token cũ và cờ dirty, ép bật Bluetooth + WiFi AP ngay sau khi khởi động lại
+  prefs.clear();
+  prefs.putBool("force_ble", true);
+  delay(150);
+  ESP.restart();
+}
+
+// ======== XỬ LÝ NÚT CẢM ỨNG VẬT LÝ (CÓ CHỐNG NHIỄU & GIỮ 5S KHÔI PHỤC) ========
 void handleTouchButtons(unsigned long now) {
   if (now < 1200) return; // Chờ TTP223 ổn định điện dung lúc mới cấp nguồn
+  bool anyHoldingVisual = false;
+
   for (size_t i = 0; i < TOUCH_BTN_COUNT; i++) {
     TouchButtonState& tb = TOUCH_BTNS[i];
     int rawLevel = digitalRead(tb.gpio);
@@ -380,14 +449,19 @@ void handleTouchButtons(unsigned long now) {
     if (active != tb.lastRaw) {
       tb.lastRaw = active;
       tb.lastChangeMs = now;
+    }
+
+    unsigned long debounceMs = active ? TOUCH_DEBOUNCE_PRESS_MS : TOUCH_DEBOUNCE_RELEASE_MS;
+    if ((now - tb.lastChangeMs >= debounceMs) && (active != tb.stableActive)) {
+      tb.stableActive = active;
       if (active) {
+        // Vừa chạm ổn định
         tb.pressStartMs = now;
         tb.longPressHandled = false;
       } else {
-        // Nhả tay (Release)
+        // Vừa nhả ổn định
         unsigned long pressDuration = now - tb.pressStartMs;
-        if (!tb.longPressHandled && pressDuration >= 40 && pressDuration < 4500) {
-          // Bấm nhả ngắn -> Đảo relay
+        if (!tb.longPressHandled && pressDuration < (TOUCH_HOLD_RESET_MS - 400)) {
           if (now - tb.lastToggleMs >= 220) {
             tb.lastToggleMs = now;
             const char* devId = RELAYS[tb.relayIndex].deviceId;
@@ -402,15 +476,23 @@ void handleTouchButtons(unsigned long now) {
       }
     }
 
-    // Kiểm tra giữ liên tục 5 giây trong lúc đang chạm cảm ứng -> Mở WiFi cài đặt & Bluetooth
-    if (active && !tb.longPressHandled && (now - tb.pressStartMs >= 5000)) {
-      tb.longPressHandled = true;
-      Serial.println("[TOUCH] Giữ phím cảm ứng 5s -> Bật WiFi cài đặt & Bluetooth");
-      startSetupAp();
-      ensureBleEnabled(true);
-      triggerLedPulse(400);
+    if (tb.stableActive && !tb.longPressHandled) {
+      unsigned long heldMs = now - tb.pressStartMs;
+      if (heldMs >= TOUCH_HOLD_VISUAL_MS) {
+        anyHoldingVisual = true;
+      }
+      if (heldMs >= TOUCH_HOLD_RESET_MS) {
+        tb.longPressHandled = true;
+        touchHoldVisualActive = false;
+        char reasonBuf[48];
+        snprintf(reasonBuf, sizeof(reasonBuf), "Giu phim cam ung #%u 5s", static_cast<unsigned>(i + 1));
+        performResetToPairing(reasonBuf);
+        return;
+      }
     }
   }
+
+  touchHoldVisualActive = anyHoldingVisual;
 }
 
 // ======== HTTP CLIENT & FIREBASE ========
@@ -431,7 +513,7 @@ int httpRequest(const String& method, const String& url, const String& payload,
   }
   if (!begun) return -2;
 
-  http.setTimeout(6000);
+  http.setTimeout(3500);
   if (!bearerToken.isEmpty()) {
     http.addHeader("Authorization", "Bearer " + bearerToken);
   }
@@ -656,6 +738,7 @@ void pollNetwork() {
 
     // Đọc trạng thái từng kênh k1, k2 qua REST API single document GET (chống 403 collection list)
     for (size_t i = 0; i < RELAY_COUNT; i++) {
+      handleTouchButtons(millis());
       if (relayDirty[i]) continue;
       String url = firestoreBaseDocsUrl() + "/users/" + cfgFbUid + "/devices/" + RELAYS[i].deviceId;
       String resp;
@@ -677,6 +760,7 @@ void pollNetwork() {
       } else if (status != 404 && status > 0) {
         Serial.printf("[FB POLL] Kênh %s -> HTTP %d\n", RELAYS[i].deviceId, status);
       }
+      handleTouchButtons(millis());
     }
   }
 }
@@ -724,9 +808,9 @@ void startWiFiConnection() {
   if (!hasValidWifiConfig()) return;
   WiFi.mode(setupApActive ? WIFI_AP_STA : WIFI_STA);
   WiFi.setAutoReconnect(true);
-  WiFi.setSleep(true);
+  WiFi.setSleep(true); // Bắt buộc cho ổn định đồng thời WiFi + BLE và giảm nhiệt
   WiFi.begin(cfgWifiSsid.c_str(), cfgWifiPass.c_str());
-  WiFi.setTxPower(WIFI_POWER_11dBm);
+  WiFi.setTxPower(WIFI_TX_POWER);
   wifiConnecting = true;
   lastWifiAttemptMs = millis();
   Serial.printf("[WiFi] Dang ket noi toi '%s'...\n", cfgWifiSsid.c_str());
@@ -740,7 +824,8 @@ void stopSetupAp() {
   setupApStopAtMs = 0;
   if (hasValidWifiConfig()) {
     WiFi.mode(WIFI_STA);
-    WiFi.setTxPower(WIFI_POWER_11dBm);
+    WiFi.setSleep(true);
+    WiFi.setTxPower(WIFI_TX_POWER);
   }
   Serial.println("[SETUP AP] Da tat WiFi cai dat MTMN-SMART-SETUP");
   notifyBleStatus();
@@ -876,10 +961,11 @@ void initWebServer() {
 void startSetupAp() {
   if (setupApActive) return;
   WiFi.mode(WIFI_AP_STA);
+  WiFi.setSleep(true);
   IPAddress apIp(192, 168, 4, 1);
   WiFi.softAPConfig(apIp, apIp, IPAddress(255, 255, 255, 0));
   WiFi.softAP(SETUP_AP_SSID);
-  WiFi.setTxPower(WIFI_POWER_11dBm);
+  WiFi.setTxPower(WIFI_TX_POWER);
 
   setupDns.start(53, "*", apIp);
   initWebServer();
@@ -895,20 +981,21 @@ void startSetupAp() {
 class MtmnBleServerCallbacks : public BLEServerCallbacks {
   void onConnect(BLEServer* server) override {
     bleClientConnected = true;
-    Serial.println("[BLE] App dien thoai da ket noi");
+    bleJustConnected = true;
+    bleShouldRestartAdv = false;
   }
   void onDisconnect(BLEServer* server) override {
     bleClientConnected = false;
+    bleJustDisconnected = true;
     if (bleActive) {
       bleShouldRestartAdv = true;
-      Serial.println("[BLE] App ngat ket noi -> mo lai quang ba");
     }
   }
 };
 
 class MtmnBleRxCallbacks : public BLECharacteristicCallbacks {
   void onWrite(BLECharacteristic* pCharacteristic) override {
-    std::string rxVal = pCharacteristic->getValue();
+    auto rxVal = pCharacteristic->getValue();
     String chunk = String(rxVal.c_str());
     if (!chunk.isEmpty()) {
       portENTER_CRITICAL(&bleMux);
@@ -924,6 +1011,7 @@ void setupBle() {
   if (bleActive || bleWasDeinit) return;
   BLEDevice::init(BLE_DEVICE_NAME);
   BLEDevice::setMTU(517);
+  BLEDevice::setPower(ESP_PWR_LVL_P3); // +3dBm: ổn định hơn khi ở trong hộp mà vẫn mát
   bleServer = BLEDevice::createServer();
   bleServer->setCallbacks(new MtmnBleServerCallbacks());
 
@@ -946,8 +1034,10 @@ void setupBle() {
   BLEAdvertising* advertising = BLEDevice::getAdvertising();
   advertising->addServiceUUID(BLE_SERVICE_UUID);
   advertising->setScanResponse(true);
+  advertising->setMinInterval(0x40); // 40ms
+  advertising->setMaxInterval(0x80); // 80ms
   advertising->setMinPreferred(0x06);
-  advertising->setMinPreferred(0x12);
+  advertising->setMaxPreferred(0x12);
   BLEDevice::startAdvertising();
   bleActive = true;
   Serial.printf("[BLE] Dang phat Bluetooth: %s\n", BLE_DEVICE_NAME);
@@ -963,6 +1053,9 @@ void shutdownBleCompletely() {
   BLEDevice::stopAdvertising();
   bleShouldRestartAdv = false;
   bleClientConnected = false;
+  bleJustConnected = false;
+  bleJustDisconnected = false;
+  bleScanRequested = false;
   bleTxChar = nullptr;
   bleServer = nullptr;
   portENTER_CRITICAL(&bleMux);
@@ -991,12 +1084,12 @@ void ensureBleEnabled(bool allowReboot) {
 String buildStatusJson() {
   JsonDocument doc;
   doc["node"]    = NODE_ID;
-  doc["board"]   = "ESP32-C3 Super Mini (2 Relay + 2 Touch)";
+  doc["board"]   = "ESP32-C3 Super Mini";
   doc["mode"]    = cfgMode;
   doc["wifi"]    = (WiFi.status() == WL_CONNECTED);
   doc["ssid"]    = (WiFi.status() == WL_CONNECTED) ? WiFi.SSID() : "";
   doc["ip"]      = (WiFi.status() == WL_CONNECTED) ? WiFi.localIP().toString() : "";
-  doc["ble"]     = bleClientConnected;
+  doc["ble"]     = static_cast<bool>(bleClientConnected);
   doc["fb"]      = (!fbIdToken.isEmpty() && !cfgFbUid.isEmpty());
   doc["ledMode"] = cfgLedMode;
 
@@ -1009,12 +1102,101 @@ String buildStatusJson() {
   return out;
 }
 
-void notifyBleStatus() {
+void sendBleNotify(const String& json) {
   if (!bleActive || !bleTxChar) return;
-  String json = buildStatusJson();
   bleTxChar->setValue(json.c_str());
   if (bleClientConnected) {
     bleTxChar->notify();
+  }
+}
+
+void notifyBleStatus() {
+  if (!bleActive || !bleTxChar) return;
+  sendBleNotify(buildStatusJson());
+}
+
+// Quét WiFi 2.4GHz và trả về đúng định dạng wifi_start / wifi_item / wifi_done mà App mong đợi
+void runBleWifiScan() {
+  if (!bleActive || !bleTxChar) return;
+  Serial.println("[BLE] Nhan lenh SCANWIFI -> Dang quet mang WiFi 2.4GHz...");
+
+  sendBleNotify("{\"type\":\"wifi_start\"}");
+  delay(35);
+
+  bool wasConnecting = wifiConnecting;
+  if (WiFi.status() != WL_CONNECTED && wasConnecting) {
+    WiFi.disconnect(false, false);
+    delay(40);
+  }
+
+  int count = WiFi.scanNetworks(false, false, false, 180);
+
+  struct WifiEntry {
+    String ssid;
+    int32_t rssi;
+    bool enc;
+  };
+  const int MAX_NETS = 12;
+  WifiEntry nets[MAX_NETS];
+  int uniqueCount = 0;
+
+  for (int i = 0; i < count; i++) {
+    String ssid = WiFi.SSID(i);
+    ssid.trim();
+    if (ssid.isEmpty()) continue;
+    int32_t rssi = WiFi.RSSI(i);
+    bool enc = (WiFi.encryptionType(i) != WIFI_AUTH_OPEN);
+
+    int existingIdx = -1;
+    for (int j = 0; j < uniqueCount; j++) {
+      if (nets[j].ssid == ssid) { existingIdx = j; break; }
+    }
+    if (existingIdx >= 0) {
+      if (rssi > nets[existingIdx].rssi) {
+        nets[existingIdx].rssi = rssi;
+        nets[existingIdx].enc = enc;
+      }
+    } else if (uniqueCount < MAX_NETS) {
+      nets[uniqueCount++] = {ssid, rssi, enc};
+    }
+  }
+  WiFi.scanDelete();
+
+  // Sắp xếp tín hiệu mạnh lên đầu
+  for (int i = 0; i < uniqueCount - 1; i++) {
+    for (int j = i + 1; j < uniqueCount; j++) {
+      if (nets[j].rssi > nets[i].rssi) {
+        WifiEntry tmp = nets[i];
+        nets[i] = nets[j];
+        nets[j] = tmp;
+      }
+    }
+  }
+
+  for (int i = 0; i < uniqueCount && bleClientConnected; i++) {
+    JsonDocument item;
+    item["type"] = "wifi_item";
+    item["ssid"] = nets[i].ssid;
+    item["rssi"] = nets[i].rssi;
+    item["enc"]  = nets[i].enc;
+    String line;
+    serializeJson(item, line);
+    sendBleNotify(line);
+    delay(40);
+    yield();
+    handleTouchButtons(millis());
+  }
+
+  JsonDocument done;
+  done["type"]  = "wifi_done";
+  done["count"] = uniqueCount;
+  String doneLine;
+  serializeJson(done, doneLine);
+  sendBleNotify(doneLine);
+  Serial.printf("[BLE] Quet WiFi xong: %d mang\n", uniqueCount);
+
+  if (WiFi.status() != WL_CONNECTED && wasConnecting && hasValidWifiConfig()) {
+    startWiFiConnection();
   }
 }
 
@@ -1041,6 +1223,8 @@ void handleCommand(String raw, const char* origin) {
       } else if (strcmp(cmd, "status") == 0) {
         Serial.println(buildStatusJson());
         notifyBleStatus();
+      } else if (strcmp(cmd, "scanwifi") == 0) {
+        bleScanRequested = true;
       } else if (strcmp(cmd, "reboot") == 0) {
         delay(100);
         ESP.restart();
@@ -1053,6 +1237,10 @@ void handleCommand(String raw, const char* origin) {
   if (raw.equalsIgnoreCase("STATUS")) {
     Serial.println(buildStatusJson());
     notifyBleStatus();
+  } else if (raw.equalsIgnoreCase("SCANWIFI")) {
+    if (bleActive) {
+      bleScanRequested = true;
+    }
   } else if (raw.startsWith("ON ") || raw.startsWith("on ")) {
     String id = raw.substring(3);
     id.trim();
@@ -1083,8 +1271,11 @@ void handleCommand(String raw, const char* origin) {
       prefs.putString("fbtok", cfgFbRefreshToken);
       fbIdToken = "";
       fbTokenExpiresMs = 0;
+      hwInitialSynced = false;
       Serial.println("[PAIR] Da ghep doi nhanh UID & Token");
       notifyBleStatus();
+    } else {
+      Serial.println("[PAIR] Ma ghep doi khong hop le!");
     }
   } else if (raw.startsWith("WIFI ") || raw.startsWith("wifi ")) {
     String body = raw.substring(5);
@@ -1093,11 +1284,15 @@ void handleCommand(String raw, const char* origin) {
       cfgWifiSsid = body.substring(0, sep);
       cfgWifiPass = body.substring(sep + 1);
       cfgWifiSsid.trim();
-      cfgWifiPass.trim();
       prefs.putString("ssid", cfgWifiSsid);
       prefs.putString("pass", cfgWifiPass);
+      lastPollMs = 0;
       WiFi.disconnect(false, false);
+      delay(40);
       startWiFiConnection();
+      if (setupApActive) {
+        setupApStopAtMs = millis() + 45000UL;
+      }
       notifyBleStatus();
     }
   } else if (raw.startsWith("LED ") || raw.startsWith("led ")) {
@@ -1114,10 +1309,7 @@ void handleCommand(String raw, const char* origin) {
     delay(100);
     ESP.restart();
   } else if (raw.equalsIgnoreCase("RESET")) {
-    prefs.clear();
-    Serial.println("[RESET] Da xoa toan bo cau hinh!");
-    delay(150);
-    ESP.restart();
+    performResetToPairing("Lenh RESET");
   }
 }
 
@@ -1144,7 +1336,8 @@ void processBleStream(unsigned long now) {
     nlIdx = bleStreamBuf.indexOf('\n');
   }
 
-  if (!bleStreamBuf.isEmpty() && (now - bleLastRxMs >= 180)) {
+  // Cho phép tối đa 600ms giữa các mảnh BLE (chống cắt cụt lệnh PAIR dài khi có nhiễu WiFi/BLE)
+  if (!bleStreamBuf.isEmpty() && (now - bleLastRxMs >= 600)) {
     String line = bleStreamBuf;
     bleStreamBuf = "";
     line.replace("\r", "");
@@ -1167,10 +1360,7 @@ void handleBootButton(unsigned long now) {
     ensureBleEnabled(true);
   } else if (isLow && !btnResetHandled && (now - btnDownMs >= 6500)) {
     btnResetHandled = true;
-    Serial.println("[BTN] Giu nut BOOT 6.5s -> Xoa sach cau hinh & khoi dong lai");
-    prefs.clear();
-    delay(150);
-    ESP.restart();
+    performResetToPairing("Giu nut BOOT 6.5s");
   } else if (!isLow && btnPrevLow && !btnApHandled && !btnResetHandled && (now - btnDownMs >= 50)) {
     // Bấm nhanh nút BOOT: đảo trạng thái Relay 1 (k1)
     toggleRelayById("k1", true);
@@ -1212,7 +1402,7 @@ void setup() {
   } else {
     WiFi.mode(WIFI_STA);
     WiFi.setSleep(true);
-    WiFi.setTxPower(WIFI_POWER_11dBm);
+    WiFi.setTxPower(WIFI_TX_POWER);
   }
 
   startWiFiConnection();
@@ -1269,10 +1459,11 @@ void loop() {
     if (connectedReadySinceMs == 0) {
       connectedReadySinceMs = now;
     }
-    if (bleActive && !setupApActive) {
+    if (bleActive && !setupApActive && !bleScanRequested) {
       unsigned long stableMs = now - connectedReadySinceMs;
-      bool safeToClose = (!bleClientConnected && stableMs >= BLE_IDLE_SHUTDOWN_MS) ||
-                         (stableMs >= BLE_CONNECTED_MAX_HOLD_MS);
+      bool bleIdleLong = (!bleClientConnected && (now - bleLastRxMs >= 15000UL));
+      bool safeToClose = (bleIdleLong && stableMs >= BLE_IDLE_SHUTDOWN_MS) ||
+                         (stableMs >= BLE_CONNECTED_MAX_HOLD_MS && (now - bleLastRxMs >= 20000UL));
       if (safeToClose) {
         shutdownBleCompletely();
       }
@@ -1292,15 +1483,40 @@ void loop() {
     }
   }
 
-  // Khởi động lại quảng bá BLE nếu app ngắt kết nối (khi BLE còn bật)
+  // Xử lý sự kiện BLE ngoài callback (tránh nghẽn task Bluedroid / USB CDC)
+  if (bleJustConnected) {
+    bleJustConnected = false;
+    bleLastRxMs = now;
+    Serial.println("[BLE] App dien thoai da ket noi");
+  }
+  if (bleJustDisconnected) {
+    bleJustDisconnected = false;
+    bleScanRequested = false;
+    Serial.println("[BLE] App ngat ket noi -> cho mo lai quang ba");
+  }
+
+  // Khởi động lại quảng bá BLE không chặn sau 250ms kể từ lúc ngắt kết nối (chống lỗi GATT 133)
   if (bleActive && bleShouldRestartAdv) {
-    bleShouldRestartAdv = false;
-    delay(100);
-    BLEDevice::startAdvertising();
+    if (bleRestartAdvAtMs == 0) {
+      bleRestartAdvAtMs = now + 250UL;
+    } else if (static_cast<long>(now - bleRestartAdvAtMs) >= 0) {
+      bleShouldRestartAdv = false;
+      bleRestartAdvAtMs = 0;
+      if (!bleClientConnected) {
+        BLEDevice::startAdvertising();
+        Serial.println("[BLE] Da mo lai quang ba Bluetooth");
+      }
+    }
+  } else {
+    bleRestartAdvAtMs = 0;
   }
 
   if (bleActive) {
     processBleStream(now);
+    if (bleScanRequested) {
+      bleScanRequested = false;
+      runBleWifiScan();
+    }
   }
 
   // Theo dõi WiFi không chặn
@@ -1308,10 +1524,15 @@ void loop() {
     if (wifiConnecting) {
       wifiConnecting = false;
       lastPollMs = 0;
-      Serial.printf("[WiFi] Da ket noi: %s\n", WiFi.localIP().toString().c_str());
+      Serial.printf("[WiFi] Da ket noi: %s (RSSI %d dBm)\n",
+                    WiFi.localIP().toString().c_str(), WiFi.RSSI());
       notifyBleStatus();
-      // Ngay khi có WiFi: đồng bộ các công tắc vật lý đã bấm trong lúc mất mạng lên Firestore
+      // Ngay khi có WiFi: đồng bộ các công tắc vật lý đã bấm trong lúc mất mạng + xác thực Firebase ngay
       pushPendingRelayStatesToFirestore();
+      if (cfgMode == "firebase" && ensureFirebaseToken() && !cfgFbUid.isEmpty()) {
+        pushHardwareDocToFirestore();
+        notifyBleStatus();
+      }
     }
   } else if (now - lastWifiAttemptMs >= WIFI_RETRY_MS) {
     startWiFiConnection();
