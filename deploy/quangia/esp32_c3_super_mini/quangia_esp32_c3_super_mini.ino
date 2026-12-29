@@ -104,11 +104,13 @@ struct TouchButtonState {
   bool stableActive;
   unsigned long lastChangeMs;
   unsigned long lastToggleMs;
+  unsigned long pressStartMs;
+  bool longPressHandled;
 };
 
 TouchButtonState TOUCH_BTNS[] = {
-  {PIN_TOUCH_1, 0, TOUCH_ACTIVE_HIGH, false, false, 0, 0},
-  {PIN_TOUCH_2, 1, TOUCH_ACTIVE_HIGH, false, false, 0, 0},
+  {PIN_TOUCH_1, 0, TOUCH_ACTIVE_HIGH, false, false, 0, 0, 0, false},
+  {PIN_TOUCH_2, 1, TOUCH_ACTIVE_HIGH, false, false, 0, 0, 0, false},
 };
 constexpr size_t TOUCH_BTN_COUNT = sizeof(TOUCH_BTNS) / sizeof(TOUCH_BTNS[0]);
 
@@ -378,20 +380,35 @@ void handleTouchButtons(unsigned long now) {
     if (active != tb.lastRaw) {
       tb.lastRaw = active;
       tb.lastChangeMs = now;
+      if (active) {
+        tb.pressStartMs = now;
+        tb.longPressHandled = false;
+      } else {
+        // Nhả tay (Release)
+        unsigned long pressDuration = now - tb.pressStartMs;
+        if (!tb.longPressHandled && pressDuration >= 40 && pressDuration < 4500) {
+          // Bấm nhả ngắn -> Đảo relay
+          if (now - tb.lastToggleMs >= 220) {
+            tb.lastToggleMs = now;
+            const char* devId = RELAYS[tb.relayIndex].deviceId;
+            toggleRelayById(devId, true);
+            notifyBleStatus();
+            if (WiFi.status() == WL_CONNECTED && !fbIdToken.isEmpty() && !cfgFbUid.isEmpty()) {
+              pushPendingRelayStatesToFirestore();
+            }
+          }
+        }
+        tb.longPressHandled = false;
+      }
     }
 
-    if ((now - tb.lastChangeMs >= 40) && (active != tb.stableActive)) {
-      tb.stableActive = active;
-      if (active && (now - tb.lastToggleMs >= 220)) {
-        tb.lastToggleMs = now;
-        const char* devId = RELAYS[tb.relayIndex].deviceId;
-        toggleRelayById(devId, true); // Đánh dấu dirty để ưu tiên đồng bộ lên Firebase khi có mạng
-        notifyBleStatus();
-        // Nếu đã có mạng thì gửi ngay
-        if (WiFi.status() == WL_CONNECTED && !fbIdToken.isEmpty() && !cfgFbUid.isEmpty()) {
-          pushPendingRelayStatesToFirestore();
-        }
-      }
+    // Kiểm tra giữ liên tục 5 giây trong lúc đang chạm cảm ứng -> Mở WiFi cài đặt & Bluetooth
+    if (active && !tb.longPressHandled && (now - tb.pressStartMs >= 5000)) {
+      tb.longPressHandled = true;
+      Serial.println("[TOUCH] Giữ phím cảm ứng 5s -> Bật WiFi cài đặt & Bluetooth");
+      startSetupAp();
+      ensureBleEnabled(true);
+      triggerLedPulse(400);
     }
   }
 }
