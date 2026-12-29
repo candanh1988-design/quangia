@@ -3,7 +3,6 @@ import {
   ArrowLeft,
   Bluetooth,
   Check,
-  Copy,
   Cpu,
   Eye,
   EyeOff,
@@ -22,9 +21,9 @@ const BLE_RX_CHAR_UUID = 'beb5483e-36e1-4688-b7f5-ea07361b26a8';
 const BLE_TX_CHAR_UUID = '1c95d5e3-d8f7-4e3a-a7c5-9b2a1c4f0101';
 
 const DEFAULT_CHANNELS: Array<{ id: string; label: string; relayPin: number; touchPin: number }> = [
-  { id: 'quat_phong_ngu', label: 'QUẠT', relayPin: 4, touchPin: 20 },
-  { id: 'den_phong_ngu', label: 'ĐÈN', relayPin: 5, touchPin: 21 },
-  { id: 'den_ngu', label: 'ĐÈN NGỦ', relayPin: 6, touchPin: 7 },
+  { id: 'k1', label: 'Nút 1', relayPin: 4, touchPin: 20 },
+  { id: 'k2', label: 'Nút 2', relayPin: 5, touchPin: 21 },
+  { id: 'k3', label: 'Nút 3', relayPin: 6, touchPin: 7 },
 ];
 
 interface WebBleCharacteristic extends EventTarget {
@@ -166,7 +165,6 @@ export default function Esp32PairingModal({
   const [bleStatusText, setBleStatusText] = useState('');
   const [bleError, setBleError] = useState('');
   const [espStatus, setEspStatus] = useState<EspBleStatus | null>(null);
-  const [copiedBundle, setCopiedBundle] = useState(false);
   const [finishing, setFinishing] = useState(false);
   const [connectChecks, setConnectChecks] = useState(0);
   const [wifiConnectedSinceMs, setWifiConnectedSinceMs] = useState<number | null>(null);
@@ -346,7 +344,6 @@ export default function Esp32PairingModal({
       setBleError('');
       setBleStatusText('');
       setEspStatus(null);
-      setCopiedBundle(false);
       setScannedNetworks([]);
       setWifiScanDone(false);
       setSelectedSsid('');
@@ -637,17 +634,6 @@ export default function Esp32PairingModal({
       await sendBleLine(`TOGGLE ${id}`);
     } catch (err) {
       setBleError(err instanceof Error ? err.message : 'Lỗi gửi lệnh BLE.');
-    }
-  };
-
-  const copyPairBundle = async () => {
-    if (!pairBundle) return;
-    try {
-      await navigator.clipboard.writeText(pairBundle);
-      setCopiedBundle(true);
-      window.setTimeout(() => setCopiedBundle(false), 2200);
-    } catch {
-      // ignore clipboard errors
     }
   };
 
@@ -1155,45 +1141,17 @@ export default function Esp32PairingModal({
       {tab === 'ap' && (
         <div className="space-y-3">
           <div className="rounded-[12px] border border-[#1e2836] bg-[#090d12] p-3.5 text-[12.5px] leading-relaxed text-[#cbd5e1]">
-            <p className="mb-2 font-bold text-white">Ghép đôi qua WiFi ESP32 (iPhone / Safari):</p>
+            <p className="mb-2 font-bold text-white">Ghép đôi qua WiFi ESP32 (AP):</p>
             <ol className="list-decimal space-y-1.5 pl-4 text-[#9fb0c3]">
-              <li>
-                Bấm nút bên dưới để chép <strong className="text-white">Mã ghép đôi nhanh</strong>.
-              </li>
               <li>
                 Vào Cài đặt WiFi trên điện thoại → chọn{' '}
                 <strong className="text-[#fcd34d]">MTMN-SMART-SETUP</strong> (hoặc giữ nút BOOT 3 giây).
               </li>
               <li>
-                Trang <span className="font-mono text-white">192.168.4.1</span> tự mở → chọn WiFi nhà, nhập mật khẩu và{' '}
-                <strong className="text-white">dán Mã ghép đôi</strong> → bấm <strong className="text-white">Lưu &amp; Kết nối ngay</strong>.
+                Trang <span className="font-mono text-white">192.168.4.1</span> tự mở → chọn WiFi nhà, nhập mật khẩu → bấm{' '}
+                <strong className="text-white">Lưu &amp; Kết nối ngay</strong>.
               </li>
             </ol>
-          </div>
-
-          <div className="flex items-center justify-between gap-2 rounded-[11px] border border-[#1e2836] bg-[#090d12] px-3 py-2.5">
-            <div className="min-w-0">
-              <p className="text-[11px] text-[#8b9bb0]">Mã ghép đôi nhanh</p>
-              <p className="truncate font-mono text-xs text-[#eef2f6]">
-                {pairBundle ? `MTMN1.${uid.slice(0, 6)}•••••` : 'Chưa có thông tin đăng nhập'}
-              </p>
-            </div>
-            <button
-              type="button"
-              disabled={!pairBundle}
-              onClick={() => void copyPairBundle()}
-              className="inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-[9px] bg-[#f59e0b] px-3 text-xs font-bold text-[#090d12] hover:bg-[#fbbf24] disabled:opacity-50"
-            >
-              {copiedBundle ? (
-                <>
-                  <Check className="h-3.5 w-3.5" /> Đã chép
-                </>
-              ) : (
-                <>
-                  <Copy className="h-3.5 w-3.5" /> Chép
-                </>
-              )}
-            </button>
           </div>
 
           {isOnboarding && onProvisionComplete && (

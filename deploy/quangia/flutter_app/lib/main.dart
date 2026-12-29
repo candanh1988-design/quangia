@@ -564,6 +564,7 @@ class _HomeShellState extends State<HomeShell> {
     await showModalBottomSheet(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       backgroundColor: const Color(0xFF10161E),
       builder: (_) => BlePairingSheet(
         pairBundle: _api.pairBundle,
@@ -1190,7 +1191,7 @@ class _HomeShellState extends State<HomeShell> {
   Future<void> _openSettingsSheet({String initialTab = 'general'}) async {
     final vpsCtrl = TextEditingController(text: _api.baseUrl);
     final vpsPwCtrl = TextEditingController();
-    final fbSwitchTokenCtrl = TextEditingController();
+    // (Removed manual Firebase token controller so app only uses Email / Google Sign-In)
     final emailCtrl = TextEditingController();
     final emailPassCtrl = TextEditingController();
     final aiUrlCtrl = TextEditingController(text: _api.aiServerUrl);
@@ -1256,6 +1257,7 @@ class _HomeShellState extends State<HomeShell> {
     await showModalBottomSheet(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       backgroundColor: const Color(0xFF10161E),
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setLocal) {
@@ -2276,18 +2278,7 @@ class _HomeShellState extends State<HomeShell> {
                           style: TextStyle(fontSize: 12, color: Color(0xFF8B9BB0)),
                         ),
                         const SizedBox(height: 10),
-                        if (_api.firebaseRefreshToken.isEmpty) ...[
-                          TextField(
-                            controller: fbSwitchTokenCtrl,
-                            obscureText: true,
-                            decoration: const InputDecoration(
-                              labelText: 'Token kết nối Firebase',
-                              hintText: 'Dán token từ bản Web',
-                              border: OutlineInputBorder(),
-                            ),
-                          ),
-                          const SizedBox(height: 10),
-                        ] else ...[
+                        if (_api.firebaseRefreshToken.isNotEmpty) ...[
                           Container(
                             padding: const EdgeInsets.all(10),
                             decoration: BoxDecoration(
@@ -2323,13 +2314,7 @@ class _HomeShellState extends State<HomeShell> {
                                     modeError = '';
                                   });
                                   try {
-                                    if (_api.firebaseRefreshToken.isNotEmpty &&
-                                        fbSwitchTokenCtrl.text.trim().isEmpty) {
-                                      await _api.setConnectionMode('firebase');
-                                    } else {
-                                      await _api.loginWithFirebaseToken(
-                                          fbSwitchTokenCtrl.text);
-                                    }
+                                    await _api.setConnectionMode('firebase');
                                     await _refresh();
                                     if (ctx.mounted) Navigator.pop(ctx);
                                     _showSnack('Đã chuyển sang chế độ Firebase.');
@@ -2685,66 +2670,6 @@ class _HomeShellState extends State<HomeShell> {
                                 ? 'Đang đăng nhập...'
                                 : 'Đăng nhập bằng Google (1 chạm)',
                             style: const TextStyle(fontWeight: FontWeight.w800),
-                          ),
-                        ),
-                        const SizedBox(height: 12),
-                        const Text(
-                          'Hoặc dán Token kết nối từ bản Web (dự phòng):',
-                          style: TextStyle(fontSize: 11.5, color: Color(0xFF64748B)),
-                        ),
-                        const SizedBox(height: 6),
-                        TextField(
-                          controller: fbSwitchTokenCtrl,
-                          obscureText: true,
-                          decoration: const InputDecoration(
-                            labelText: 'Token kết nối Firebase',
-                            hintText: 'Dán token từ bản Web',
-                            border: OutlineInputBorder(),
-                          ),
-                        ),
-                        const SizedBox(height: 10),
-                        OutlinedButton(
-                          style: OutlinedButton.styleFrom(
-                            minimumSize: const Size.fromHeight(40),
-                          ),
-                          onPressed: switchingMode
-                              ? null
-                              : () async {
-                                  setLocal(() {
-                                    switchingMode = true;
-                                    modeError = '';
-                                    emailHintMsg = '';
-                                  });
-                                  try {
-                                    await _api.loginWithFirebaseToken(
-                                        fbSwitchTokenCtrl.text);
-                                    await _refresh();
-                                    if (_devices.isEmpty) {
-                                      await _api.provisionDefaultEsp32HomeFirebase(
-                                        createRooms: _customRooms.isEmpty,
-                                        createDevices: true,
-                                        seedHardware: false,
-                                      );
-                                      await _refresh(silent: true);
-                                    }
-                                    if (ctx.mounted) Navigator.pop(ctx);
-                                    _showSnack('Đã liên kết tài khoản Firebase Cloud!');
-                                  } catch (e) {
-                                    if (ctx.mounted) {
-                                      setLocal(() {
-                                        switchingMode = false;
-                                        modeError = e
-                                            .toString()
-                                            .replaceFirst('Exception: ', '');
-                                      });
-                                    }
-                                  }
-                                },
-                          child: Text(
-                            switchingMode
-                                ? 'Đang liên kết...'
-                                : 'Liên kết bằng Token',
-                            style: const TextStyle(fontWeight: FontWeight.w700),
                           ),
                         ),
                       ] else if (modeDraft == 'firebase') ...[

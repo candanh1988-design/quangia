@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 import 'package:permission_handler/permission_handler.dart';
 
@@ -10,9 +9,9 @@ const _bleRxCharUuid = 'beb5483e-36e1-4688-b7f5-ea07361b26a8';
 const _bleTxCharUuid = '1c95d5e3-d8f7-4e3a-a7c5-9b2a1c4f0101';
 
 const _defaultRelayDefs = <(String, String, int, int)>[
-  ('quat_phong_ngu', 'QUẠT', 4, 20),
-  ('den_phong_ngu', 'ĐÈN', 5, 21),
-  ('den_ngu', 'ĐÈN NGỦ', 6, 7),
+  ('k1', 'Nút 1', 4, 20),
+  ('k2', 'Nút 2', 5, 21),
+  ('k3', 'Nút 3', 6, 7),
 ];
 
 class BlePairingSheet extends StatefulWidget {
@@ -1750,7 +1749,7 @@ class _BlePairingSheetState extends State<BlePairingSheet>
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        '3 bước ghép đôi qua WiFi ESP32:',
+                        '2 bước ghép đôi qua WiFi ESP32:',
                         style: TextStyle(
                           fontSize: 13,
                           fontWeight: FontWeight.w700,
@@ -1758,7 +1757,7 @@ class _BlePairingSheetState extends State<BlePairingSheet>
                       ),
                       SizedBox(height: 8),
                       Text(
-                        '1. Bấm Chép Mã ghép đôi nhanh bên dưới.',
+                        '1. Kết nối WiFi điện thoại vào mạng MTMN-SMART-SETUP (giữ nút BOOT 3 giây nếu cần bật lại).',
                         style: TextStyle(
                           fontSize: 12,
                           color: Color(0xFF9FB0C3),
@@ -1766,84 +1765,11 @@ class _BlePairingSheetState extends State<BlePairingSheet>
                         ),
                       ),
                       Text(
-                        '2. Kết nối WiFi điện thoại vào mạng MTMN-SMART-SETUP (giữ nút BOOT 3 giây nếu cần bật lại).',
+                        '2. Trang cài đặt 192.168.4.1 tự mở → chọn WiFi nhà, nhập mật khẩu rồi lưu kết nối.',
                         style: TextStyle(
                           fontSize: 12,
                           color: Color(0xFF9FB0C3),
                           height: 1.4,
-                        ),
-                      ),
-                      Text(
-                        '3. Trang cài đặt 192.168.4.1 tự mở → chọn WiFi nhà, nhập mật khẩu và dán Mã ghép đôi.',
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: Color(0xFF9FB0C3),
-                          height: 1.4,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 10),
-                Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF090D12),
-                    borderRadius: BorderRadius.circular(11),
-                    border: Border.all(color: const Color(0xFF1E2836)),
-                  ),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const Text(
-                              'Mã ghép đôi nhanh (bảo mật)',
-                              style: TextStyle(
-                                fontSize: 11,
-                                color: Color(0xFF8B9BB0),
-                              ),
-                            ),
-                            Text(
-                              widget.pairBundle.isNotEmpty
-                                  ? 'MTMN1.${widget.uid.length > 6 ? widget.uid.substring(0, 6) : widget.uid}•••••'
-                                  : 'Chưa đăng nhập Firebase',
-                              style: const TextStyle(
-                                fontSize: 12.5,
-                                fontFamily: 'monospace',
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      FilledButton.icon(
-                        style: FilledButton.styleFrom(
-                          backgroundColor: const Color(0xFFF59E0B),
-                          foregroundColor: const Color(0xFF090D12),
-                        ),
-                        onPressed: widget.pairBundle.isEmpty
-                            ? null
-                            : () async {
-                                await Clipboard.setData(
-                                  ClipboardData(text: widget.pairBundle),
-                                );
-                                if (!context.mounted) return;
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  const SnackBar(
-                                    content:
-                                        Text('Đã sao chép Mã ghép đôi nhanh.'),
-                                  ),
-                                );
-                              },
-                        icon: const Icon(Icons.copy, size: 15),
-                        label: const Text(
-                          'Chép',
-                          style: TextStyle(
-                            fontWeight: FontWeight.w700,
-                            fontSize: 12,
-                          ),
                         ),
                       ),
                     ],

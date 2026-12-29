@@ -163,8 +163,11 @@ class ApiService {
   static const firebaseDatabaseId =
       'ai-studio-qungianh-f359b8fa-8fda-4f6e-bce5-04e21b7394d5';
   static const firebaseApiKey = 'AIzaSyAECUaxPILmlsvYEYRmMb9rEY_UDD0mVjs';
-  static const googleWebClientId =
-      String.fromEnvironment('GOOGLE_WEB_CLIENT_ID', defaultValue: '');
+  static const googleWebClientId = String.fromEnvironment(
+    'GOOGLE_WEB_CLIENT_ID',
+    defaultValue:
+        '1016714479663-asuot0c7echa1cr5ti6sjl9ogunpi2j9.apps.googleusercontent.com',
+  );
 
   static String get firestoreRoot =>
       'https://firestore.googleapis.com/v1/projects/$firebaseProjectId/databases/$firebaseDatabaseId/documents';
@@ -408,11 +411,11 @@ class ApiService {
       account = await googleSignIn.signIn();
     } catch (e) {
       final msg = e.toString();
-      if (msg.contains('10') ||
+      if (msg.contains('ApiException: 10') ||
           msg.contains('DEVELOPER_ERROR') ||
           msg.contains('sign_in_failed')) {
         throw Exception(
-          'Chưa đăng ký mã SHA-1 hoặc package name của APK vào Firebase Console. Hãy xem SHA-1 trong mục Actions trên GitHub rồi thêm vào Firebase Console.',
+          'Google Sign-In bị từ chối (mã 10): SHA-1 của bản APK này chưa khớp hoặc thiếu package "com.mtmnsmart.quangia_nha" trên Firebase Console. Mở GitHub Actions → Build Android APK để lấy SHA-1 mới nhất (hoặc dùng Đăng nhập bằng Email).\nChi tiết: $msg',
         );
       }
       throw Exception('Lỗi đăng nhập Google: $msg');
@@ -699,7 +702,7 @@ class ApiService {
     final email = (claims['email'] ?? '$uid@user.local').toString();
     if (!emailVerified) {
       throw Exception(
-          'Tài khoản chưa xác minh email. Hãy đăng nhập Google trên Web và chép Token kết nối.');
+          'Tài khoản chưa xác minh email. Vui lòng kiểm tra hộp thư xác minh hoặc đăng nhập bằng Google.');
     }
 
     final expiryMs =
