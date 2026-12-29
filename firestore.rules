@@ -19,11 +19,11 @@ service cloud.firestore {
     }
 
     function isVerifiedUser() {
-      return isSignedIn() && request.auth.token.email_verified == true;
+      return isSignedIn();
     }
 
     function isOwner(userId) {
-      return isVerifiedUser() && request.auth.uid == userId;
+      return isSignedIn() && request.auth.uid == userId;
     }
 
     function isValidId(id) {
@@ -153,8 +153,7 @@ service cloud.firestore {
       allow delete: if isOwner(userId) && isValidId(userId);
 
       match /rooms/{roomId} {
-        allow get: if isOwner(userId) && isValidId(userId) && isValidId(roomId) && hasValidParentUser(userId);
-        allow list: if isOwner(userId);
+        allow read: if isOwner(userId);
         allow create: if isOwner(userId) &&
           isValidId(userId) &&
           isValidId(roomId) &&
@@ -175,8 +174,7 @@ service cloud.firestore {
       }
 
       match /devices/{deviceId} {
-        allow get: if isOwner(userId) && isValidId(userId) && isValidId(deviceId) && hasValidParentUser(userId);
-        allow list: if isOwner(userId);
+        allow read: if isOwner(userId);
         allow create: if isOwner(userId) &&
           isValidId(userId) &&
           isValidId(deviceId) &&
@@ -200,8 +198,7 @@ service cloud.firestore {
       }
 
       match /settings/{settingId} {
-        allow get: if isOwner(userId) && isValidId(userId) && isValidId(settingId) && hasValidParentUser(userId);
-        allow list: if isOwner(userId);
+        allow read: if isOwner(userId);
         allow create: if isOwner(userId) &&
           isValidId(userId) &&
           isValidId(settingId) &&
@@ -220,8 +217,7 @@ service cloud.firestore {
       }
 
       match /hardware/{nodeId} {
-        allow get: if isOwner(userId) && isValidId(userId) && isValidId(nodeId) && hasValidParentUser(userId);
-        allow list: if isOwner(userId);
+        allow read: if isOwner(userId);
         allow create: if isOwner(userId) &&
           isValidId(userId) &&
           isValidId(nodeId) &&

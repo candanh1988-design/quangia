@@ -680,7 +680,7 @@ bool ensureFirebaseToken() {
         fbIdToken = nextToken;
         unsigned long ttlMs = (expiresIn > 300 ? static_cast<unsigned long>(expiresIn - 120) : 1800UL) * 1000UL;
         fbTokenExpiresMs = millis() + ttlMs;
-        if (cfgFbUid.isEmpty() && !uid.isEmpty()) {
+        if (!uid.isEmpty() && cfgFbUid != uid) {
           cfgFbUid = uid;
           prefs.putString("fbuid", cfgFbUid);
         }
@@ -1667,7 +1667,7 @@ void pollNetwork() {
         if (changed) notifyBleStatus();
       }
     } else if (status > 0) {
-      Serial.printf("[FB POLL] HTTP %d\n", status);
+      Serial.printf("[FB POLL] HTTP %d: %s\n", status, resp.c_str());
     }
     return;
   }
