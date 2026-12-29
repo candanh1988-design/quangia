@@ -91,7 +91,7 @@ type RoomIconKey =
   | 'tv'
   | 'layers';
 type RoomImageKey = 'all' | 'living' | 'kitchen' | 'bathroom' | 'bedroom' | 'garden';
-type SettingsTab = 'general' | 'rooms' | 'hardware';
+type SettingsTab = 'general' | 'rooms';
 
 type LedMode = 'relay_any' | 'relay_1' | 'relay_2' | 'relay_3' | 'relay_4' | 'wifi' | 'pulse' | 'off';
 
@@ -351,15 +351,6 @@ const SAMPLE_DEVICES: Device[] = [
   {
     id: 'k2',
     name: 'Nút 2',
-    room: 'Phòng ngủ',
-    kind: 'light',
-    state: 'off',
-    source: 'esp32',
-    online: true,
-  },
-  {
-    id: 'k3',
-    name: 'Nút 3',
     room: 'Phòng ngủ',
     kind: 'light',
     state: 'off',
@@ -686,9 +677,9 @@ export default function App() {
               connected: raw.connected === true,
               ip: String(raw.ip || '').slice(0, 45),
               ssid: String(raw.ssid || '').slice(0, 64),
-              r1Pin: toPin(raw.r1Pin, 4),
-              r2Pin: toPin(raw.r2Pin, 5),
-              r3Pin: toPin(raw.r3Pin, 6),
+              r1Pin: toPin(raw.r1Pin, 3),
+              r2Pin: toPin(raw.r2Pin, 4),
+              r3Pin: toPin(raw.r3Pin, -1),
               r4Pin: toPin(raw.r4Pin, -1),
               r1Id: sanitizeDeviceKey(String(raw.r1Id || 'k1'), 'k1'),
               r2Id: sanitizeDeviceKey(String(raw.r2Id || 'k2'), 'k2'),
@@ -698,19 +689,19 @@ export default function App() {
               r2Low: raw.r2Low !== false,
               r3Low: raw.r3Low !== false,
               r4Low: raw.r4Low !== false,
-              t1Pin: toPin(raw.t1Pin, 20),
-              t2Pin: toPin(raw.t2Pin, 21),
-              t3Pin: toPin(raw.t3Pin, 7),
+              t1Pin: toPin(raw.t1Pin, 5),
+              t2Pin: toPin(raw.t2Pin, 6),
+              t3Pin: toPin(raw.t3Pin, -1),
               t1Rel: toRelIdx(raw.t1Rel, 0),
               t2Rel: toRelIdx(raw.t2Rel, 1),
               t3Rel: toRelIdx(raw.t3Rel, 2),
               t1Hi: raw.t1Hi !== false,
               t2Hi: raw.t2Hi !== false,
               t3Hi: raw.t3Hi !== false,
-              irRx: toPin(raw.irRx, 0),
-              irTx: toPin(raw.irTx, 1),
-              rfRx: toPin(raw.rfRx, 3),
-              rfTx: toPin(raw.rfTx, 10),
+              irRx: toPin(raw.irRx, -1),
+              irTx: toPin(raw.irTx, -1),
+              rfRx: toPin(raw.rfRx, -1),
+              rfTx: toPin(raw.rfTx, -1),
               ledMode: VALID_LED_MODES.has(raw.ledMode as LedMode) ? (raw.ledMode as LedMode) : 'wifi',
               applyRev: typeof raw.applyRev === 'number' ? Math.max(0, Math.trunc(raw.applyRev)) : 0,
               updatedAtMs,
@@ -927,9 +918,9 @@ export default function App() {
       connected: true,
       ip: (info.ip || '').slice(0, 45),
       ssid: (info.ssid || '').slice(0, 64),
-      r1Pin: 4,
-      r2Pin: 5,
-      r3Pin: 6,
+      r1Pin: 3,
+      r2Pin: 4,
+      r3Pin: -1,
       r4Pin: -1,
       r1Id: 'k1',
       r2Id: 'k2',
@@ -939,19 +930,19 @@ export default function App() {
       r2Low: true,
       r3Low: true,
       r4Low: true,
-      t1Pin: 20,
-      t2Pin: 21,
-      t3Pin: 7,
+      t1Pin: 5,
+      t2Pin: 6,
+      t3Pin: -1,
       t1Rel: 0,
       t2Rel: 1,
       t3Rel: 2,
       t1Hi: true,
       t2Hi: true,
       t3Hi: true,
-      irRx: 0,
-      irTx: 1,
-      rfRx: 3,
-      rfTx: 10,
+      irRx: -1,
+      irTx: -1,
+      rfRx: -1,
+      rfTx: -1,
       ledMode: 'wifi' as LedMode,
       applyRev: hwSnap.exists()
         ? Math.min(Number(hwSnap.data().applyRev || 0) + 1, 10000000)
@@ -1267,104 +1258,15 @@ export default function App() {
     }
   };
 
-  const findDuplicateGpio = (draft: HardwareNode | null): { gpio: number; labels: [string, string] } | null => {
-    if (!draft) return null;
-    const entries: Array<{ pin: number; label: string }> = [
-      { pin: draft.r1Pin, label: 'Kênh 1' },
-      { pin: draft.r2Pin, label: 'Kênh 2' },
-      { pin: draft.r3Pin, label: 'Kênh 3' },
-      { pin: draft.r4Pin, label: 'Kênh 4' },
-      { pin: draft.t1Pin, label: 'Nút cảm ứng 1' },
-      { pin: draft.t2Pin, label: 'Nút cảm ứng 2' },
-      { pin: draft.t3Pin, label: 'Nút cảm ứng 3' },
-      { pin: draft.irRx, label: 'Thu IR' },
-      { pin: draft.irTx, label: 'Phát IR' },
-      { pin: draft.rfRx, label: 'Thu RF 433' },
-      { pin: draft.rfTx, label: 'Phát RF 433' },
-    ];
-    const seen = new Map<number, string>();
-    for (const item of entries) {
-      if (item.pin < 0) continue;
-      const existingLabel = seen.get(item.pin);
-      if (existingLabel) {
-        return { gpio: item.pin, labels: [existingLabel, item.label] };
-      }
-      seen.set(item.pin, item.label);
-    }
-    return null;
-  };
-
   const openSettingsModal = (tab: SettingsTab = 'general') => {
     setShowRoomForm(false);
     setConfirmDeleteRoomDocId(null);
     setRoomFormError('');
-    setHwPinsError('');
-    setHwPinsSavedNotice(false);
-    if (activeHwNode) {
-      setHwDraft({ ...activeHwNode });
-    }
-    setSettingsTab(tab === 'hardware' && connectedHardwareNodes.length === 0 ? 'general' : tab);
+    setSettingsTab(tab);
     setShowAiModal(true);
   };
 
-  const saveHardwarePins = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!user || !hwDraft || savingHwPins) return;
-    const dup = findDuplicateGpio(hwDraft);
-    if (dup) {
-      setHwPinsError(`Trùng chân GPIO ${dup.gpio} giữa "${dup.labels[0]}" và "${dup.labels[1]}". Mỗi chân chỉ gắn 1 chức năng.`);
-      return;
-    }
-    setSavingHwPins(true);
-    setHwPinsError('');
-    setHwPinsSavedNotice(false);
-    const uid = user.uid;
-    const nextRev = Math.min((activeHwNode?.applyRev ?? hwDraft.applyRev ?? 0) + 1, 10000000);
-    const path = `users/${uid}/hardware/${hwDraft.nodeId}`;
-    try {
-      await updateDoc(doc(db, 'users', uid, 'hardware', hwDraft.nodeId), {
-        r1Pin: hwDraft.r1Pin,
-        r2Pin: hwDraft.r2Pin,
-        r3Pin: hwDraft.r3Pin,
-        r4Pin: hwDraft.r4Pin,
-        r1Id: sanitizeDeviceKey(hwDraft.r1Id, 'k1'),
-        r2Id: sanitizeDeviceKey(hwDraft.r2Id, 'k2'),
-        r3Id: sanitizeDeviceKey(hwDraft.r3Id, 'k3'),
-        r4Id: sanitizeDeviceKey(hwDraft.r4Id, 'k4'),
-        r1Low: hwDraft.r1Low,
-        r2Low: hwDraft.r2Low,
-        r3Low: hwDraft.r3Low,
-        r4Low: hwDraft.r4Low,
-        t1Pin: hwDraft.t1Pin,
-        t2Pin: hwDraft.t2Pin,
-        t3Pin: hwDraft.t3Pin,
-        t1Rel: hwDraft.t1Rel,
-        t2Rel: hwDraft.t2Rel,
-        t3Rel: hwDraft.t3Rel,
-        t1Hi: hwDraft.t1Hi,
-        t2Hi: hwDraft.t2Hi,
-        t3Hi: hwDraft.t3Hi,
-        irRx: hwDraft.irRx,
-        irTx: hwDraft.irTx,
-        rfRx: hwDraft.rfRx,
-        rfTx: hwDraft.rfTx,
-        ledMode: hwDraft.ledMode,
-        applyRev: nextRev,
-        updatedAt: serverTimestamp(),
-      });
-      setHwDraft((prev) => (prev ? { ...prev, applyRev: nextRev } : prev));
-      setHwPinsSavedNotice(true);
-      setLastUpdated(formatClock(new Date()));
-    } catch (err) {
-      try {
-        handleFirestoreError(err, OperationType.UPDATE, path);
-      } catch (wrapped) {
-        if (wrapped instanceof Error) setFatalError(wrapped);
-      }
-    } finally {
-      setSavingHwPins(false);
-    }
-  };
+
 
   const openAddRoomForm = () => {
     setEditingRoomDocId(null);
@@ -1611,7 +1513,7 @@ export default function App() {
                 type="button"
                 onClick={() => {
                   if (activeHwNode) {
-                    openSettingsModal('hardware');
+                    openSettingsModal('general');
                   } else {
                     setShowPairModal(true);
                   }
@@ -2342,15 +2244,10 @@ export default function App() {
             </div>
 
             {/* Settings tabs */}
-            <div className={`mb-4 grid gap-1.5 rounded-[12px] border border-[#1e2836] bg-[#090d12] p-1 ${
-              connectedHardwareNodes.length > 0 ? 'grid-cols-3' : 'grid-cols-2'
-            }`}>
+            <div className="mb-4 grid grid-cols-2 gap-1.5 rounded-[12px] border border-[#1e2836] bg-[#090d12] p-1">
               {[
                 { id: 'general' as const, label: 'Chung' },
                 { id: 'rooms' as const, label: 'Khu vực' },
-                ...(connectedHardwareNodes.length > 0
-                  ? [{ id: 'hardware' as const, label: 'Chân ESP32' }]
-                  : []),
               ].map((t) => (
                 <button
                   key={t.id}
@@ -2359,11 +2256,6 @@ export default function App() {
                     setSettingsTab(t.id);
                     setShowRoomForm(false);
                     setConfirmDeleteRoomDocId(null);
-                    if (t.id === 'hardware' && activeHwNode) {
-                      setHwDraft((prev) => (prev && prev.nodeId === activeHwNode.nodeId ? prev : { ...activeHwNode }));
-                      setHwPinsError('');
-                      setHwPinsSavedNotice(false);
-                    }
                   }}
                   className={`min-h-[36px] rounded-[9px] px-1 text-[12px] font-semibold transition-colors ${
                     settingsTab === t.id
@@ -2397,10 +2289,8 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => {
-                      setHwDraft({ ...activeHwNode });
-                      setHwPinsError('');
-                      setHwPinsSavedNotice(false);
-                      setSettingsTab('hardware');
+                      setShowAiModal(false);
+                      setShowPairModal(true);
                     }}
                     className={`flex w-full items-center justify-between gap-3 rounded-[12px] border px-3.5 py-3 text-left transition-colors ${
                       activeHwOnline
@@ -2420,7 +2310,7 @@ export default function App() {
                       </span>
                       <span className="min-w-0">
                         <span className="block truncate text-[13.5px] font-semibold text-white">
-                          Thiết lập danh sách chân {activeHwNode.board}
+                          Trạng thái phần cứng {activeHwNode.board}
                         </span>
                         <span
                           className={`block truncate text-[11.5px] ${
@@ -2808,384 +2698,7 @@ export default function App() {
               </div>
             )}
 
-            {settingsTab === 'hardware' && hwDraft && (
-              <form onSubmit={saveHardwarePins} className="space-y-3.5">
-                {hardwareNodes.length > 1 && (
-                  <div className="flex flex-wrap gap-1.5">
-                    {hardwareNodes.map((n) => (
-                      <button
-                        key={n.nodeId}
-                        type="button"
-                        onClick={() => {
-                          setSelectedHwNodeId(n.nodeId);
-                          setHwDraft({ ...n });
-                          setHwPinsError('');
-                          setHwPinsSavedNotice(false);
-                        }}
-                        className={`rounded-[8px] border px-2.5 py-1 text-[11.5px] font-semibold ${
-                          hwDraft.nodeId === n.nodeId
-                            ? 'border-[#f59e0b] bg-[#f59e0b]/15 text-[#fcd34d]'
-                            : 'border-[#1e2836] bg-[#090d12] text-[#9fb0c3]'
-                        }`}
-                      >
-                        {n.board} ({n.nodeId})
-                      </button>
-                    ))}
-                  </div>
-                )}
 
-                <div
-                  className={`rounded-[12px] border px-3.5 py-2.5 ${
-                    activeHwOnline
-                      ? 'border-[#1d6e52]/70 bg-[#0b1815]'
-                      : 'border-[#f87171]/45 bg-[#241316]'
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="min-w-0">
-                      <p className="truncate text-[13px] font-bold text-white">{hwDraft.board}</p>
-                      <p className={`truncate text-[11px] ${activeHwOnline ? 'text-[#a7f3d0]' : 'text-[#fecaca]'}`}>
-                        WiFi: {hwDraft.ssid || 'Chưa rõ'} · IP:{' '}
-                        <span className="font-mono">{hwDraft.ip || 'Đang cập nhật'}</span>
-                      </p>
-                      <p className="mt-0.5 text-[10.5px] text-[#9fb0c3]">
-                        Kiểm tra mỗi 5s · Tín hiệu gần nhất:{' '}
-                        {formatHeartbeatAgo(activeHwNode?.updatedAtMs ?? hwDraft.updatedAtMs, nowMs)}
-                      </p>
-                    </div>
-                    <span
-                      className={`shrink-0 inline-flex items-center gap-1.5 rounded-[8px] border px-2 py-0.5 text-[11px] font-semibold ${
-                        activeHwOnline
-                          ? 'border-[#1d6e52] bg-[#0e2d24] text-[#34d399]'
-                          : 'border-[#f87171]/50 bg-[#3a161b] text-[#fca5a5]'
-                      }`}
-                    >
-                      <span
-                        className={`h-1.5 w-1.5 rounded-full ${
-                          activeHwOnline ? 'animate-pulse bg-[#34d399]' : 'bg-[#f87171]'
-                        }`}
-                      />
-                      {activeHwOnline ? 'Đã kết nối' : 'Ngoại tuyến'}
-                    </span>
-                  </div>
-                </div>
-
-                {/* Live pin allocation overview */}
-                <div className="rounded-[12px] border border-[#1e2836] bg-[#090d12] p-3">
-                  <p className="mb-2 text-[11.5px] font-semibold text-[#cbd5e1]">
-                    Danh sách 11 chân GPIO có thể thiết lập trên ESP32-C3:
-                  </p>
-                  <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-4">
-                    {SAFE_C3_GPIOS.map((pin) => {
-                      const roles: string[] = [];
-                      if (hwDraft.r1Pin === pin) roles.push('Kênh 1');
-                      if (hwDraft.r2Pin === pin) roles.push('Kênh 2');
-                      if (hwDraft.r3Pin === pin) roles.push('Kênh 3');
-                      if (hwDraft.r4Pin === pin) roles.push('Kênh 4');
-                      if (hwDraft.t1Pin === pin) roles.push('Nút 1');
-                      if (hwDraft.t2Pin === pin) roles.push('Nút 2');
-                      if (hwDraft.t3Pin === pin) roles.push('Nút 3');
-                      if (hwDraft.irRx === pin) roles.push('IR Thu');
-                      if (hwDraft.irTx === pin) roles.push('IR Phát');
-                      if (hwDraft.rfRx === pin) roles.push('RF Thu');
-                      if (hwDraft.rfTx === pin) roles.push('RF Phát');
-                      const isConflict = roles.length > 1;
-                      const isFree = roles.length === 0;
-                      return (
-                        <div
-                          key={pin}
-                          className={`rounded-[8px] border px-2 py-1.5 text-[10.5px] ${
-                            isConflict
-                              ? 'border-[#f87171] bg-[#2a1216] text-[#fecaca]'
-                              : isFree
-                              ? 'border-[#1d6e52]/60 bg-[#0b1815] text-[#6ee7b7]'
-                              : 'border-[#232f3e] bg-[#111824] text-[#e2e8f0]'
-                          }`}
-                        >
-                          <span className="block font-mono font-bold">GPIO {pin}</span>
-                          <span className="block truncate text-[10px] opacity-85">
-                            {isFree ? 'Còn trống' : roles.join(' + ')}
-                          </span>
-                        </div>
-                      );
-                    })}
-                  </div>
-                  <p className="mt-2 text-[10.5px] text-[#8b9bb0]">
-                    Chân cố định trên bo: GPIO 8 (LED xanh — báo trạng thái Relay/WiFi), GPIO 9 (Nút BOOT), GPIO 11–17 (Flash), GPIO 18–19 (USB).
-                  </p>
-                </div>
-
-                {/* Section 1: 4 Relay channels */}
-                <div className="space-y-2">
-                  <p className="text-xs font-bold text-[#f59e0b]">1. 4 Kênh Ngõ ra (Relay / Đèn / Quạt)</p>
-                  {[
-                    { idx: 1, pinKey: 'r1Pin' as const, idKey: 'r1Id' as const, lowKey: 'r1Low' as const },
-                    { idx: 2, pinKey: 'r2Pin' as const, idKey: 'r2Id' as const, lowKey: 'r2Low' as const },
-                    { idx: 3, pinKey: 'r3Pin' as const, idKey: 'r3Id' as const, lowKey: 'r3Low' as const },
-                    { idx: 4, pinKey: 'r4Pin' as const, idKey: 'r4Id' as const, lowKey: 'r4Low' as const },
-                  ].map((ch) => (
-                    <div key={ch.idx} className="rounded-[11px] border border-[#1e2836] bg-[#0b1017] p-2.5">
-                      <div className="mb-1.5 flex items-center justify-between">
-                        <span className="text-xs font-bold text-white">Kênh {ch.idx}</span>
-                        <span className="font-mono text-[11px] text-[#8b9bb0]">
-                          {hwDraft[ch.pinKey] === -1 ? 'Đã tắt' : `GPIO ${hwDraft[ch.pinKey]}`}
-                        </span>
-                      </div>
-                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-                        <div>
-                          <label className="mb-1 block text-[10.5px] text-[#8b9bb0]">Chân GPIO</label>
-                          <select
-                            value={hwDraft[ch.pinKey]}
-                            onChange={(e) => {
-                              const val = Number(e.target.value);
-                              setHwDraft((prev) => (prev ? { ...prev, [ch.pinKey]: val } : prev));
-                              setHwPinsError('');
-                              setHwPinsSavedNotice(false);
-                            }}
-                            className="min-h-[36px] w-full rounded-[8px] border border-[#1e2836] bg-[#090d12] px-2 text-xs text-white focus:border-[#f59e0b] focus:outline-none"
-                          >
-                            <option value={-1}>{getSafeC3PinLabel(-1)}</option>
-                            {SAFE_C3_GPIOS.map((g) => (
-                              <option key={g} value={g}>{getSafeC3PinLabel(g)}</option>
-                            ))}
-                          </select>
-                        </div>
-                        <div>
-                          <label className="mb-1 block text-[10.5px] text-[#8b9bb0]">Kiểu kích</label>
-                          <select
-                            value={hwDraft[ch.lowKey] ? '1' : '0'}
-                            onChange={(e) => {
-                              const isLow = e.target.value === '1';
-                              setHwDraft((prev) => (prev ? { ...prev, [ch.lowKey]: isLow } : prev));
-                              setHwPinsSavedNotice(false);
-                            }}
-                            className="min-h-[36px] w-full rounded-[8px] border border-[#1e2836] bg-[#090d12] px-2 text-xs text-white focus:border-[#f59e0b] focus:outline-none"
-                          >
-                            <option value="1">Active LOW (Relay opto)</option>
-                            <option value="0">Active HIGH (MOSFET/LED)</option>
-                          </select>
-                        </div>
-                        <div>
-                          <label className="mb-1 block truncate text-[10.5px] text-[#8b9bb0]">
-                            ID thiết bị (cố định)
-                            {(() => {
-                              const matched = devices.find((d) => d.id === hwDraft[ch.idKey]);
-                              return matched ? (
-                                <span className="ml-1 font-semibold text-[#fcd34d]">· {matched.name}</span>
-                              ) : null;
-                            })()}
-                          </label>
-                          <div className="flex min-h-[36px] w-full items-center rounded-[8px] border border-[#1e2836] bg-[#090d12]/70 px-2.5 font-mono text-xs font-semibold text-[#cbd5e1]">
-                            {hwDraft[ch.idKey]}
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-
-                {/* Section 2: 3 Touch buttons */}
-                <div className="space-y-2">
-                  <p className="text-xs font-bold text-[#f59e0b]">2. 3 Nút cảm ứng TTP223 / Cảm biến Radar</p>
-                  {[
-                    { idx: 1, pinKey: 't1Pin' as const, relKey: 't1Rel' as const, hiKey: 't1Hi' as const },
-                    { idx: 2, pinKey: 't2Pin' as const, relKey: 't2Rel' as const, hiKey: 't2Hi' as const },
-                    { idx: 3, pinKey: 't3Pin' as const, relKey: 't3Rel' as const, hiKey: 't3Hi' as const },
-                  ].map((tb) => (
-                    <div key={tb.idx} className="rounded-[11px] border border-[#1e2836] bg-[#0b1017] p-2.5">
-                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-                        <div>
-                          <label className="mb-1 block text-[10.5px] text-[#8b9bb0]">Nút #{tb.idx} · Chân GPIO</label>
-                          <select
-                            value={hwDraft[tb.pinKey]}
-                            onChange={(e) => {
-                              const val = Number(e.target.value);
-                              setHwDraft((prev) => (prev ? { ...prev, [tb.pinKey]: val } : prev));
-                              setHwPinsError('');
-                              setHwPinsSavedNotice(false);
-                            }}
-                            className="min-h-[36px] w-full rounded-[8px] border border-[#1e2836] bg-[#090d12] px-2 text-xs text-white focus:border-[#f59e0b] focus:outline-none"
-                          >
-                            <option value={-1}>{getSafeC3PinLabel(-1)}</option>
-                            {SAFE_C3_GPIOS.map((g) => (
-                              <option key={g} value={g}>{getSafeC3PinLabel(g)}</option>
-                            ))}
-                          </select>
-                        </div>
-                        <div>
-                          <label className="mb-1 block text-[10.5px] text-[#8b9bb0]">Điều khiển kênh</label>
-                          <select
-                            value={hwDraft[tb.relKey]}
-                            onChange={(e) => {
-                              const val = Number(e.target.value);
-                              setHwDraft((prev) => (prev ? { ...prev, [tb.relKey]: val } : prev));
-                              setHwPinsSavedNotice(false);
-                            }}
-                            className="min-h-[36px] w-full rounded-[8px] border border-[#1e2836] bg-[#090d12] px-2 text-xs text-white focus:border-[#f59e0b] focus:outline-none"
-                          >
-                            <option value={0}>Kênh 1 ({hwDraft.r1Id})</option>
-                            <option value={1}>Kênh 2 ({hwDraft.r2Id})</option>
-                            <option value={2}>Kênh 3 ({hwDraft.r3Id})</option>
-                            <option value={3}>Kênh 4 ({hwDraft.r4Id})</option>
-                          </select>
-                        </div>
-                        <div>
-                          <label className="mb-1 block text-[10.5px] text-[#8b9bb0]">Mức kích ngõ vào</label>
-                          <select
-                            value={hwDraft[tb.hiKey] ? '1' : '0'}
-                            onChange={(e) => {
-                              const isHi = e.target.value === '1';
-                              setHwDraft((prev) => (prev ? { ...prev, [tb.hiKey]: isHi } : prev));
-                              setHwPinsSavedNotice(false);
-                            }}
-                            className="min-h-[36px] w-full rounded-[8px] border border-[#1e2836] bg-[#090d12] px-2 text-xs text-white focus:border-[#f59e0b] focus:outline-none"
-                          >
-                            <option value="1">Active HIGH (TTP223 / RCWL-0516)</option>
-                            <option value="0">Active LOW (Nút nhấn GND)</option>
-                          </select>
-                        </div>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-
-                {/* Section 3: IR & RF 433MHz */}
-                <div className="space-y-2">
-                  <p className="text-xs font-bold text-[#f59e0b]">3. Hồng ngoại IR &amp; RF 433MHz (H34A-433)</p>
-                  <div className="grid grid-cols-2 gap-2 rounded-[11px] border border-[#1e2836] bg-[#0b1017] p-2.5">
-                    {[
-                      { key: 'irRx' as const, label: 'Thu IR (VS1838B)' },
-                      { key: 'irTx' as const, label: 'Phát IR (LED IR)' },
-                      { key: 'rfRx' as const, label: 'Thu RF 433MHz' },
-                      { key: 'rfTx' as const, label: 'Phát RF (H34A-433)' },
-                    ].map((rf) => (
-                      <div key={rf.key}>
-                        <label className="mb-1 block text-[10.5px] text-[#8b9bb0]">{rf.label}</label>
-                        <select
-                          value={hwDraft[rf.key]}
-                          onChange={(e) => {
-                            const val = Number(e.target.value);
-                            setHwDraft((prev) => (prev ? { ...prev, [rf.key]: val } : prev));
-                            setHwPinsError('');
-                            setHwPinsSavedNotice(false);
-                          }}
-                          className="min-h-[36px] w-full rounded-[8px] border border-[#1e2836] bg-[#090d12] px-2 text-xs text-white focus:border-[#f59e0b] focus:outline-none"
-                        >
-                          <option value={-1}>{getSafeC3PinLabel(-1)}</option>
-                          {SAFE_C3_GPIOS.map((g) => (
-                            <option key={g} value={g}>{getSafeC3PinLabel(g)}</option>
-                          ))}
-                        </select>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-
-                {/* Section 4: Onboard Status LED (GPIO 8) */}
-                <div className="space-y-2">
-                  <p className="text-xs font-bold text-[#f59e0b]">4. Đèn LED báo trạng thái trên mạch (GPIO 8)</p>
-                  <div className="rounded-[11px] border border-[#1e2836] bg-[#0b1017] p-2.5">
-                    <label className="mb-1 block text-[10.5px] text-[#8b9bb0]">
-                      Chế độ hiển thị đèn LED xanh (Active LOW)
-                    </label>
-                    <select
-                      value={hwDraft.ledMode}
-                      onChange={(e) => {
-                        const val = e.target.value as LedMode;
-                        setHwDraft((prev) => (prev ? { ...prev, ledMode: val } : prev));
-                        setHwPinsSavedNotice(false);
-                      }}
-                      className="min-h-[36px] w-full rounded-[8px] border border-[#1e2836] bg-[#090d12] px-2 text-xs text-white focus:border-[#f59e0b] focus:outline-none"
-                    >
-                      <option value="wifi">Báo mạng — Tìm WiFi nháy nhanh · Có mạng nháy chậm (Mặc định)</option>
-                      <option value="pulse">Nháy 1 lần khi bấm công tắc (báo có tín hiệu đến relay)</option>
-                      <option value="relay_any">Báo Relay (Sáng khi có ít nhất 1 relay BẬT)</option>
-                      <option value="relay_1">Theo Kênh 1 ({hwDraft.r1Id})</option>
-                      <option value="relay_2">Theo Kênh 2 ({hwDraft.r2Id})</option>
-                      <option value="relay_3">Theo Kênh 3 ({hwDraft.r3Id})</option>
-                      <option value="relay_4">Theo Kênh 4 ({hwDraft.r4Id})</option>
-                      <option value="off">Luôn tắt đèn LED</option>
-                    </select>
-                    <p className="mt-1.5 text-[10.5px] text-[#8b9bb0]">
-                      {hwDraft.ledMode === 'wifi'
-                        ? 'Tìm WiFi: nháy nhanh (0.15s) · Chờ Firebase: nháy vừa (0.45s) · Đã kết nối: nháy chậm (1.2s) · Bấm nút: nháy 1 cái.'
-                        : hwDraft.ledMode === 'pulse'
-                        ? 'LED xanh tắt bình thường và sẽ nháy sáng 1 lần mỗi khi công tắc gửi tín hiệu đóng/ngắt đến relay.'
-                        : hwDraft.ledMode === 'relay_any'
-                        ? 'LED xanh sáng khi có relay BẬT, và nháy 1 cái mỗi khi có lệnh đóng/ngắt relay.'
-                        : hwDraft.ledMode === 'off'
-                        ? 'Đèn LED xanh trên bo luôn tắt để không gây chói ban đêm.'
-                        : 'LED xanh sáng/tắt theo kênh đã chọn và nháy 1 cái khi nhận lệnh đóng/ngắt relay.'}
-                    </p>
-                  </div>
-                </div>
-
-                {hwPinsError && (
-                  <p className="rounded-[9px] border border-[#f87171]/40 bg-[#2a1216] px-3 py-2 text-xs text-[#fecaca]">
-                    {hwPinsError}
-                  </p>
-                )}
-
-                {hwPinsSavedNotice && (
-                  <p className="rounded-[9px] border border-[#1d6e52] bg-[#0e2d24]/70 px-3 py-2 text-xs text-[#34d399]">
-                    Đã gửi cấu hình xuống ESP32-C3! Nếu chỉ đổi chế độ LED sẽ áp dụng ngay không cần khởi động lại; nếu đổi chân GPIO mạch tự khởi động lại sau 5–20 giây.
-                  </p>
-                )}
-
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setHwDraft((prev) =>
-                        prev
-                          ? {
-                              ...prev,
-                              r1Pin: 4,
-                              r2Pin: 5,
-                              r3Pin: 6,
-                              r4Pin: -1,
-                              r1Id: 'k1',
-                              r2Id: 'k2',
-                              r3Id: 'k3',
-                              r4Id: 'k4',
-                              r1Low: true,
-                              r2Low: true,
-                              r3Low: true,
-                              r4Low: true,
-                              t1Pin: 20,
-                              t2Pin: 21,
-                              t3Pin: 7,
-                              t1Rel: 0,
-                              t2Rel: 1,
-                              t3Rel: 2,
-                              t1Hi: true,
-                              t2Hi: true,
-                              t3Hi: true,
-                              irRx: 0,
-                              irTx: 1,
-                              rfRx: 3,
-                              rfTx: 10,
-                              ledMode: 'wifi',
-                            }
-                          : prev
-                      );
-                      setHwPinsError('');
-                      setHwPinsSavedNotice(false);
-                    }}
-                    className="min-h-[38px] rounded-[10px] border border-[#2c3a4e] bg-[#151d28] px-3 text-xs font-semibold text-[#cbd5e1] hover:text-white"
-                  >
-                    Đặt lại mặc định
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={savingHwPins}
-                    className="min-h-[40px] rounded-[10px] bg-[#f59e0b] px-4 text-xs font-bold text-[#090d12] hover:bg-[#fbbf24] disabled:opacity-60"
-                  >
-                    {savingHwPins ? 'Đang gửi xuống ESP32...' : 'Lưu chân xuống ESP32-C3'}
-                  </button>
-                </div>
-              </form>
-            )}
           </div>
         </div>
       )}

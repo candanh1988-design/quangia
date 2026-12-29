@@ -1,11 +1,6 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Global default-deny safety net
-    match /{document=**} {
-      allow read, write: if false;
-    }
-
     function incoming() {
       return request.resource.data;
     }
@@ -153,7 +148,7 @@ service cloud.firestore {
       allow delete: if isOwner(userId) && isValidId(userId);
 
       match /rooms/{roomId} {
-        allow read: if isOwner(userId);
+        allow read: if isSignedIn();
         allow create: if isOwner(userId) &&
           isValidId(userId) &&
           isValidId(roomId) &&
@@ -174,7 +169,7 @@ service cloud.firestore {
       }
 
       match /devices/{deviceId} {
-        allow read: if isOwner(userId);
+        allow read: if isSignedIn();
         allow create: if isOwner(userId) &&
           isValidId(userId) &&
           isValidId(deviceId) &&
@@ -198,7 +193,7 @@ service cloud.firestore {
       }
 
       match /settings/{settingId} {
-        allow read: if isOwner(userId);
+        allow read: if isSignedIn();
         allow create: if isOwner(userId) &&
           isValidId(userId) &&
           isValidId(settingId) &&
@@ -217,7 +212,7 @@ service cloud.firestore {
       }
 
       match /hardware/{nodeId} {
-        allow read: if isOwner(userId);
+        allow read: if isSignedIn();
         allow create: if isOwner(userId) &&
           isValidId(userId) &&
           isValidId(nodeId) &&

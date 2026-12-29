@@ -21,9 +21,8 @@ const BLE_RX_CHAR_UUID = 'beb5483e-36e1-4688-b7f5-ea07361b26a8';
 const BLE_TX_CHAR_UUID = '1c95d5e3-d8f7-4e3a-a7c5-9b2a1c4f0101';
 
 const DEFAULT_CHANNELS: Array<{ id: string; label: string; relayPin: number; touchPin: number }> = [
-  { id: 'k1', label: 'Nút 1', relayPin: 4, touchPin: 20 },
-  { id: 'k2', label: 'Nút 2', relayPin: 5, touchPin: 21 },
-  { id: 'k3', label: 'Nút 3', relayPin: 6, touchPin: 7 },
+  { id: 'k1', label: 'Nút 1', relayPin: 3, touchPin: 5 },
+  { id: 'k2', label: 'Nút 2', relayPin: 4, touchPin: 6 },
 ];
 
 interface WebBleCharacteristic extends EventTarget {
@@ -825,12 +824,12 @@ export default function Esp32PairingModal({
                 </div>
               )}
 
-              {/* Preview of 3 default ESP32-C3 channels */}
+              {/* Preview of 2 default ESP32-C3 channels */}
               <div className="rounded-[12px] border border-[#1e2836] bg-[#0b1017] p-3">
                 <p className="mb-2 text-[11px] font-semibold text-[#8b9bb0]">
-                  Sau khi nối mạng, app tự tạo sẵn 3 thiết bị ESP32-C3:
+                  Sau khi nối mạng, app tự tạo sẵn 2 thiết bị ESP32-C3:
                 </p>
-                <div className="grid grid-cols-3 gap-1.5">
+                <div className="grid grid-cols-2 gap-2">
                   {DEFAULT_CHANNELS.map((ch) => (
                     <div
                       key={ch.id}
@@ -1016,8 +1015,8 @@ export default function Esp32PairingModal({
 
               {wifiScanDone && !isOnboarding && (
                 <div className="space-y-1.5 rounded-[11px] border border-[#1e2836] bg-[#0b1017] p-2.5">
-                  <p className="text-[10.5px] font-semibold text-[#8b9bb0]">Thử nhanh 3 relay qua Bluetooth:</p>
-                  <div className="grid grid-cols-3 gap-1.5">
+                  <p className="text-[10.5px] font-semibold text-[#8b9bb0]">Thử nhanh 2 relay qua Bluetooth:</p>
+                  <div className="grid grid-cols-2 gap-2">
                     {DEFAULT_CHANNELS.map((ch) => {
                       const isOn = espStatus?.devices?.[ch.id] === 'on';
                       return (
