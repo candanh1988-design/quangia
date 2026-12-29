@@ -1073,13 +1073,18 @@ class _HomeShellState extends State<HomeShell> {
     final vpsCtrl = TextEditingController(text: _api.baseUrl);
     final vpsPwCtrl = TextEditingController();
     final fbSwitchTokenCtrl = TextEditingController();
+    final emailCtrl = TextEditingController();
+    final emailPassCtrl = TextEditingController();
     final aiUrlCtrl = TextEditingController(text: _api.aiServerUrl);
     final apiKeyCtrl = TextEditingController(text: _api.assistantApiKey);
     final nodeCtrl = TextEditingController(text: _api.nodeId);
     String modeDraft = _api.isFirebaseMode ? 'firebase' : 'vps';
     bool hideKey = true;
+    bool hideEmailPw = true;
+    bool isSignUpMode = false;
     bool switchingMode = false;
     String modeError = '';
+    String emailHintMsg = '';
     String testStatus = '';
     bool testing = false;
 
@@ -2230,10 +2235,293 @@ class _HomeShellState extends State<HomeShell> {
                         ),
                       ] else if (modeDraft == 'firebase' && !_api.isFirebaseLinked) ...[
                         const Text(
-                          'Đăng nhập Google một chạm để đồng bộ điều khiển từ xa qua Firebase Cloud Firestore (cần thêm mã SHA-1 từ GitHub Actions vào Firebase Console).',
+                          'Đăng nhập hoặc tạo tài khoản Email để đồng bộ điều khiển từ xa qua Firebase Cloud (không cần SHA-1, nhiều người dùng riêng biệt).',
                           style: TextStyle(fontSize: 12, color: Color(0xFF8B9BB0), height: 1.4),
                         ),
                         const SizedBox(height: 10),
+                        Container(
+                          padding: const EdgeInsets.all(3),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF090D12),
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(color: const Color(0xFF1E2836)),
+                          ),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: InkWell(
+                                  onTap: switchingMode
+                                      ? null
+                                      : () => setLocal(() {
+                                            isSignUpMode = false;
+                                            modeError = '';
+                                            emailHintMsg = '';
+                                          }),
+                                  borderRadius: BorderRadius.circular(8),
+                                  child: Container(
+                                    height: 32,
+                                    alignment: Alignment.center,
+                                    decoration: BoxDecoration(
+                                      color: !isSignUpMode
+                                          ? const Color(0xFF1E293B)
+                                          : Colors.transparent,
+                                      borderRadius: BorderRadius.circular(8),
+                                    ),
+                                    child: Text(
+                                      'Đăng nhập',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w700,
+                                        color: !isSignUpMode
+                                            ? Colors.white
+                                            : const Color(0xFF8B9BB0),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              Expanded(
+                                child: InkWell(
+                                  onTap: switchingMode
+                                      ? null
+                                      : () => setLocal(() {
+                                            isSignUpMode = true;
+                                            modeError = '';
+                                            emailHintMsg = '';
+                                          }),
+                                  borderRadius: BorderRadius.circular(8),
+                                  child: Container(
+                                    height: 32,
+                                    alignment: Alignment.center,
+                                    decoration: BoxDecoration(
+                                      color: isSignUpMode
+                                          ? const Color(0xFF1E293B)
+                                          : Colors.transparent,
+                                      borderRadius: BorderRadius.circular(8),
+                                    ),
+                                    child: Text(
+                                      'Đăng ký',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w700,
+                                        color: isSignUpMode
+                                            ? Colors.white
+                                            : const Color(0xFF8B9BB0),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        TextField(
+                          controller: emailCtrl,
+                          keyboardType: TextInputType.emailAddress,
+                          autocorrect: false,
+                          decoration: const InputDecoration(
+                            labelText: 'Email',
+                            hintText: 'ban@example.com',
+                            border: OutlineInputBorder(),
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        TextField(
+                          controller: emailPassCtrl,
+                          obscureText: hideEmailPw,
+                          decoration: InputDecoration(
+                            labelText: 'Mật khẩu',
+                            hintText: isSignUpMode ? 'Tối thiểu 6 ký tự' : 'Nhập mật khẩu',
+                            border: const OutlineInputBorder(),
+                            suffixIcon: IconButton(
+                              icon: Icon(
+                                hideEmailPw ? Icons.visibility : Icons.visibility_off,
+                                size: 18,
+                              ),
+                              onPressed: () => setLocal(() => hideEmailPw = !hideEmailPw),
+                            ),
+                          ),
+                        ),
+                        if (emailHintMsg.isNotEmpty) ...[
+                          const SizedBox(height: 8),
+                          Container(
+                            padding: const EdgeInsets.all(10),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF0B1815),
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(color: const Color(0xFF1D6E52)),
+                            ),
+                            child: Text(
+                              emailHintMsg,
+                              style: const TextStyle(
+                                fontSize: 12,
+                                color: Color(0xFF6EE7B7),
+                                height: 1.35,
+                              ),
+                            ),
+                          ),
+                        ],
+                        if (modeError.isNotEmpty) ...[
+                          const SizedBox(height: 8),
+                          Text(
+                            modeError,
+                            style: const TextStyle(
+                              fontSize: 12,
+                              color: Color(0xFFFCA5A5),
+                              height: 1.35,
+                            ),
+                          ),
+                        ],
+                        const SizedBox(height: 10),
+                        FilledButton(
+                          style: FilledButton.styleFrom(
+                            backgroundColor: const Color(0xFFF59E0B),
+                            foregroundColor: const Color(0xFF090D12),
+                            minimumSize: const Size.fromHeight(44),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(11),
+                            ),
+                          ),
+                          onPressed: switchingMode
+                              ? null
+                              : () async {
+                                  setLocal(() {
+                                    switchingMode = true;
+                                    modeError = '';
+                                    emailHintMsg = '';
+                                  });
+                                  try {
+                                    if (isSignUpMode) {
+                                      await _api.registerWithEmail(
+                                        emailCtrl.text,
+                                        emailPassCtrl.text,
+                                      );
+                                      if (ctx.mounted) {
+                                        setLocal(() {
+                                          switchingMode = false;
+                                          isSignUpMode = false;
+                                          emailHintMsg =
+                                              'Đã tạo tài khoản và gửi email xác minh! Hãy mở hộp thư (kể cả Spam) bấm link xác minh rồi bấm Đăng nhập.';
+                                        });
+                                      }
+                                    } else {
+                                      await _api.loginWithEmail(
+                                        emailCtrl.text,
+                                        emailPassCtrl.text,
+                                      );
+                                      await _refresh();
+                                      if (_devices.isEmpty) {
+                                        await _api.provisionDefaultEsp32HomeFirebase(
+                                          createRooms: _customRooms.isEmpty,
+                                          createDevices: true,
+                                          seedHardware: false,
+                                        );
+                                        await _refresh(silent: true);
+                                      }
+                                      if (ctx.mounted) Navigator.pop(ctx);
+                                      _showSnack('Đã đăng nhập và liên kết Firebase Cloud!');
+                                    }
+                                  } catch (e) {
+                                    if (ctx.mounted) {
+                                      setLocal(() {
+                                        switchingMode = false;
+                                        modeError = e
+                                            .toString()
+                                            .replaceFirst('Exception: ', '');
+                                      });
+                                    }
+                                  }
+                                },
+                          child: Text(
+                            switchingMode
+                                ? 'Đang xử lý...'
+                                : (isSignUpMode
+                                    ? 'Tạo tài khoản & Gửi email xác minh'
+                                    : 'Đăng nhập bằng Email'),
+                            style: const TextStyle(fontWeight: FontWeight.w800),
+                          ),
+                        ),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            if (!isSignUpMode)
+                              TextButton(
+                                onPressed: switchingMode
+                                    ? null
+                                    : () async {
+                                        setLocal(() {
+                                          switchingMode = true;
+                                          modeError = '';
+                                          emailHintMsg = '';
+                                        });
+                                        try {
+                                          await _api.sendPasswordResetEmail(
+                                            emailCtrl.text,
+                                          );
+                                          if (ctx.mounted) {
+                                            setLocal(() {
+                                              switchingMode = false;
+                                              emailHintMsg =
+                                                  'Đã gửi email đặt lại mật khẩu. Hãy kiểm tra hộp thư.';
+                                            });
+                                          }
+                                        } catch (e) {
+                                          if (ctx.mounted) {
+                                            setLocal(() {
+                                              switchingMode = false;
+                                              modeError = e
+                                                  .toString()
+                                                  .replaceFirst('Exception: ', '');
+                                            });
+                                          }
+                                        }
+                                      },
+                                child: const Text(
+                                  'Quên mật khẩu?',
+                                  style: TextStyle(fontSize: 12, color: Color(0xFF94A3B8)),
+                                ),
+                              )
+                            else
+                              const SizedBox.shrink(),
+                            if (_api.hasPendingEmailVerification)
+                              TextButton(
+                                onPressed: switchingMode
+                                    ? null
+                                    : () async {
+                                        setLocal(() {
+                                          switchingMode = true;
+                                          modeError = '';
+                                          emailHintMsg = '';
+                                        });
+                                        try {
+                                          await _api.resendPendingEmailVerification();
+                                          if (ctx.mounted) {
+                                            setLocal(() {
+                                              switchingMode = false;
+                                              emailHintMsg =
+                                                  'Đã gửi lại email xác minh. Hãy kiểm tra hộp thư (kể cả Spam).';
+                                            });
+                                          }
+                                        } catch (e) {
+                                          if (ctx.mounted) {
+                                            setLocal(() {
+                                              switchingMode = false;
+                                              modeError = e
+                                                  .toString()
+                                                  .replaceFirst('Exception: ', '');
+                                            });
+                                          }
+                                        }
+                                      },
+                                child: const Text(
+                                  'Gửi lại email xác minh',
+                                  style: TextStyle(fontSize: 12, color: Color(0xFF7DD3FC)),
+                                ),
+                              ),
+                          ],
+                        ),
+                        const Divider(color: Color(0xFF1E2836), height: 22),
                         FilledButton.icon(
                           style: FilledButton.styleFrom(
                             backgroundColor: Colors.white,
@@ -2247,6 +2535,7 @@ class _HomeShellState extends State<HomeShell> {
                                   setLocal(() {
                                     switchingMode = true;
                                     modeError = '';
+                                    emailHintMsg = '';
                                   });
                                   try {
                                     await _api.loginWithGoogle();
@@ -2282,7 +2571,7 @@ class _HomeShellState extends State<HomeShell> {
                         ),
                         const SizedBox(height: 12),
                         const Text(
-                          'Hoặc dán Token kết nối từ bản Web (dự phòng khi chưa thêm SHA-1):',
+                          'Hoặc dán Token kết nối từ bản Web (dự phòng):',
                           style: TextStyle(fontSize: 11.5, color: Color(0xFF64748B)),
                         ),
                         const SizedBox(height: 6),
@@ -2295,13 +2584,6 @@ class _HomeShellState extends State<HomeShell> {
                             border: OutlineInputBorder(),
                           ),
                         ),
-                        if (modeError.isNotEmpty) ...[
-                          const SizedBox(height: 8),
-                          Text(
-                            modeError,
-                            style: const TextStyle(fontSize: 12, color: Color(0xFFFCA5A5)),
-                          ),
-                        ],
                         const SizedBox(height: 10),
                         OutlinedButton(
                           style: OutlinedButton.styleFrom(
@@ -2313,6 +2595,7 @@ class _HomeShellState extends State<HomeShell> {
                                   setLocal(() {
                                     switchingMode = true;
                                     modeError = '';
+                                    emailHintMsg = '';
                                   });
                                   try {
                                     await _api.loginWithFirebaseToken(

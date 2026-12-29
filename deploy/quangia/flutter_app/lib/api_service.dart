@@ -486,6 +486,186 @@ class ApiService {
     await _ensureUserProfileDoc();
   }
 
+  String _pendingVerifyIdToken = '';
+  bool get hasPendingEmailVerification => _pendingVerifyIdToken.isNotEmpty;
+
+  String _mapFirebaseAuthError(String raw) {
+    final code = raw.split(':').first.trim().toUpperCase();
+    switch (code) {
+      case 'INVALID_LOGIN_CREDENTIALS':
+      case 'EMAIL_NOT_FOUND':
+      case 'INVALID_PASSWORD':
+        return 'Email hoặc mật khẩu không đúng.';
+      case 'INVALID_EMAIL':
+        return 'Địa chỉ email không hợp lệ.';
+      case 'EMAIL_EXISTS':
+        return 'Email này đã được đăng ký. Hãy chuyển sang tab Đăng nhập.';
+      case 'WEAK_PASSWORD':
+        return 'Mật khẩu quá yếu (cần ít nhất 6 ký tự).';
+      case 'USER_DISABLED':
+        return 'Tài khoản này đã bị vô hiệu hóa.';
+      case 'TOO_MANY_ATTEMPTS_TRY_LATER':
+        return 'Bạn thử quá nhiều lần. Vui lòng đợi ít phút rồi thử lại.';
+      case 'OPERATION_NOT_ALLOWED':
+        return 'Chưa bật đăng nhập Email/Password trong Firebase Console.';
+      default:
+        return raw.isNotEmpty ? raw : 'Không thể xác thực Firebase.';
+    }
+  }
+
+  Future<void> sendEmailVerification(String idToken) async {
+    final tok = idToken.trim();
+    if (tok.isEmpty) {
+      throw Exception('Không tìm thấy phiên để gửi email xác minh.');
+    }
+    final uri = Uri.parse(
+      'https://identitytoolkit.googleapis.com/v1/accounts:sendOobCode?key=$firebaseApiKey',
+    );
+    final resp = await http
+        .post(
+          uri,
+          headers: {'Content-Type': 'application/json'},
+          body: jsonEncode({
+            'requestType': 'VERIFY_EMAIL',
+            'idToken': tok,
+          }),
+        )
+        .timeout(const Duration(seconds: 15));
+    if (resp.statusCode != 200) {
+      final err = _extractFirestoreError(resp.bodyBytes) ?? '';
+      throw Exception(_mapFirebaseAuthError(err));
+    }
+  }
+
+  Future<void> resendPendingEmailVerification() async {
+    await sendEmailVerification(_pendingVerifyIdToken);
+  }
+
+  Future<void> sendPasswordResetEmail(String email) async {
+    final cleanEmail = email.trim();
+    if (cleanEmail.isEmpty || !cleanEmail.contains('@')) {
+      throw Exception('Vui lòng nhập email hợp lệ để đặt lại mật khẩu.');
+    }
+    final uri = Uri.parse(
+      'https://identitytoolkit.googleapis.com/v1/accounts:sendOobCode?key=$firebaseApiKey',
+    );
+    final resp = await http
+        .post(
+          uri,
+          headers: {'Content-Type': 'application/json'},
+          body: jsonEncode({
+            'requestType': 'PASSWORD_RESET',
+            'email': cleanEmail,
+          }),
+        )
+        .timeout(const Duration(seconds: 15));
+    if (resp.statusCode != 200) {
+      final err = _extractFirestoreError(resp.bodyBytes) ?? '';
+      throw Exception(_mapFirebaseAuthError(err));
+    }
+  }
+
+  Future<void> registerWithEmail(String email, String password) async {
+    final cleanEmail = email.trim();
+    if (cleanEmail.isEmpty || !cleanEmail.contains('@')) {
+      throw Exception('Vui lòng nhập địa chỉ email hợp lệ.');
+    }
+    if (password.length < 6) {
+      throw Exception('Mật khẩu cần ít nhất 6 ký tự.');
+    }
+
+    final uri = Uri.parse(
+      'https://identitytoolkit.googleapis.com/v1/accounts:signUp?key=$firebaseApiKey',
+    );
+    final resp = await http
+        .post(
+          uri,
+          headers: {'Content-Type': 'application/json'},
+          body: jsonEncode({
+            'email': cleanEmail,
+            'password': password,
+            'returnSecureToken': true,
+          }),
+        )
+        .timeout(const Duration(seconds: 15));
+
+    if (resp.statusCode != 200) {
+      final err = _extractFirestoreError(resp.bodyBytes) ?? '';
+      throw Exception(_mapFirebaseAuthError(err));
+    }
+
+    final data = jsonDecode(utf8.decode(resp.bodyBytes)) as Map<String, dynamic>;
+    final fbIdToken = (data['idToken'] ?? '').toString();
+    if (fbIdToken.isEmpty) {
+      throw Exception('Đăng ký thất bại: phản hồi từ Firebase không đầy đủ.');
+    }
+
+    _pendingVerifyIdToken = fbIdToken;
+    await sendEmailVerification(fbIdToken);
+  }
+
+  Future<void> loginWithEmail(String email, String password) async {
+    final cleanEmail = email.trim();
+    if (cleanEmail.isEmpty || !cleanEmail.contains('@')) {
+      throw Exception('Vui lòng nhập địa chỉ email hợp lệ.');
+    }
+    if (password.isEmpty) {
+      throw Exception('Vui lòng nhập mật khẩu.');
+    }
+
+    final uri = Uri.parse(
+      'https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=$firebaseApiKey',
+    );
+    final resp = await http
+        .post(
+          uri,
+          headers: {'Content-Type': 'application/json'},
+          body: jsonEncode({
+            'email': cleanEmail,
+            'password': password,
+            'returnSecureToken': true,
+          }),
+        )
+        .timeout(const Duration(seconds: 15));
+
+    if (resp.statusCode != 200) {
+      final err = _extractFirestoreError(resp.bodyBytes) ?? '';
+      throw Exception(_mapFirebaseAuthError(err));
+    }
+
+    final data = jsonDecode(utf8.decode(resp.bodyBytes)) as Map<String, dynamic>;
+    final fbIdToken = (data['idToken'] ?? '').toString();
+    final fbRefresh = (data['refreshToken'] ?? '').toString();
+    final uid = (data['localId'] ?? '').toString();
+    final expiresIn =
+        int.tryParse((data['expiresIn'] ?? '3600').toString()) ?? 3600;
+    final resolvedEmail = (data['email'] ?? cleanEmail).toString();
+    if (fbIdToken.isEmpty || fbRefresh.isEmpty || uid.isEmpty) {
+      throw Exception('Phản hồi xác thực Firebase không đầy đủ.');
+    }
+
+    final claims = _decodeJwtPayload(fbIdToken);
+    if (claims['email_verified'] != true) {
+      _pendingVerifyIdToken = fbIdToken;
+      throw Exception(
+        'Email chưa được xác minh. Hãy mở hộp thư (kể cả Spam) bấm link xác minh rồi đăng nhập lại.',
+      );
+    }
+
+    _pendingVerifyIdToken = '';
+    await setConnectionMode('firebase');
+    final expiryMs =
+        DateTime.now().millisecondsSinceEpoch + (expiresIn * 1000);
+    await _saveFirebaseSession(
+      refreshToken: fbRefresh,
+      idToken: fbIdToken,
+      expiryMs: expiryMs,
+      uid: uid,
+      email: resolvedEmail,
+    );
+    await _ensureUserProfileDoc();
+  }
+
   Future<void> _exchangeRefreshToken(String refreshToken) async {
     final uri = Uri.parse(
         'https://securetoken.googleapis.com/v1/token?key=$firebaseApiKey');
@@ -730,6 +910,7 @@ class ApiService {
   }
 
   Future<void> logout() async {
+    _pendingVerifyIdToken = '';
     if (isFirebaseMode) {
       try {
         await GoogleSignIn().signOut();
