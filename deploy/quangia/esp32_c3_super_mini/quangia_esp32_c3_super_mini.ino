@@ -1555,9 +1555,109 @@ void pollNetwork() {
   }
 }
 
+void sendWifiScanOverBle() {
+  Serial.println("[WIFI] Dang quet mang 2.4GHz quanh ESP32...");
+  if (bleTxChar && bleClientConnected) {
+    bleTxChar->setValue("{\"type\":\"wifi_start\"}");
+    bleTxChar->notify();
+    delay(35);
+  }
+  if (WiFi.getMode() == WIFI_OFF) {
+    WiFi.mode(WIFI_STA);
+    delay(60);
+  }
+  int count = WiFi.scanNetworks(false, false, false, 180);
+  struct NetEntry {
+    String ssid;
+    int rssi;
+    bool enc;
+  };
+  NetEntry nets[15];
+  int found = 0;
+
+  for (int i = 0; i < count; i++) {
+    String s = WiFi.SSID(i);
+    if (s.isEmpty()) continue;
+    int rssi = WiFi.RSSI(i);
+    bool enc = (WiFi.encryptionType(i) != WIFI_AUTH_OPEN);
+    int dupIdx = -1;
+    for (int j = 0; j < found; j++) {
+      if (nets[j].ssid.equals(s)) {
+        dupIdx = j;
+        break;
+      }
+    }
+    if (dupIdx >= 0) {
+      if (rssi > nets[dupIdx].rssi) {
+        nets[dupIdx].rssi = rssi;
+        nets[dupIdx].enc = enc;
+      }
+      continue;
+    }
+    if (found < 15) {
+      nets[found++] = {s, rssi, enc};
+    } else {
+      int weakest = 0;
+      for (int j = 1; j < found; j++) {
+        if (nets[j].rssi < nets[weakest].rssi) weakest = j;
+      }
+      if (rssi > nets[weakest].rssi) {
+        nets[weakest] = {s, rssi, enc};
+      }
+    }
+  }
+  WiFi.scanDelete();
+
+  for (int i = 0; i < found - 1; i++) {
+    for (int j = i + 1; j < found; j++) {
+      if (nets[j].rssi > nets[i].rssi) {
+        NetEntry tmp = nets[i];
+        nets[i] = nets[j];
+        nets[j] = tmp;
+      }
+    }
+  }
+
+  JsonDocument serialDoc;
+  JsonArray serialArr = serialDoc.to<JsonArray>();
+  for (int i = 0; i < found; i++) {
+    JsonObject sObj = serialArr.add<JsonObject>();
+    sObj["ssid"] = nets[i].ssid;
+    sObj["rssi"] = nets[i].rssi;
+    sObj["enc"] = nets[i].enc;
+
+    if (bleTxChar && bleClientConnected) {
+      JsonDocument itemDoc;
+      itemDoc["type"] = "wifi_item";
+      itemDoc["ssid"] = nets[i].ssid;
+      itemDoc["rssi"] = nets[i].rssi;
+      itemDoc["enc"] = nets[i].enc;
+      String itemJson;
+      serializeJson(itemDoc, itemJson);
+      bleTxChar->setValue(itemJson.c_str());
+      bleTxChar->notify();
+      delay(40);
+    }
+  }
+  String serialOut;
+  serializeJson(serialDoc, serialOut);
+  Serial.printf("[WIFI] Tim thay %d mang: %s\n", found, serialOut.c_str());
+
+  if (bleTxChar && bleClientConnected) {
+    JsonDocument doneDoc;
+    doneDoc["type"] = "wifi_done";
+    doneDoc["count"] = found;
+    String doneJson;
+    serializeJson(doneDoc, doneJson);
+    bleTxChar->setValue(doneJson.c_str());
+    bleTxChar->notify();
+  }
+}
+
 // ======== XỬ LÝ LỆNH CHUNG TỪ USB SERIAL MONITOR HOẶC BLUETOOTH BLE ========
 // Lệnh chữ ngắn gọn:
 //   STATUS
+//   SCANWIFI                           (quét các mạng WiFi 2.4GHz quanh ESP32)
 //   WIFI TenWiFi|MatKhau
 //   FBUID <uid>
 //   FBTOKEN <token_ket_noi>
@@ -1590,7 +1690,9 @@ void handleCommand(String raw, const char* origin) {
     }
     const char* cmd = doc["cmd"] | "";
 
-    if (strcmp(cmd, "set") == 0) {
+    if (strcmp(cmd, "scanwifi") == 0) {
+      sendWifiScanOverBle();
+    } else if (strcmp(cmd, "set") == 0) {
       const char* id = doc["id"] | "";
       bool on = doc["on"] | false;
       if (setRelayById(id, on, true)) {
@@ -1696,6 +1798,8 @@ void handleCommand(String raw, const char* origin) {
   if (raw.equalsIgnoreCase("STATUS")) {
     Serial.println(buildStatusJson());
     notifyBleStatus();
+  } else if (raw.equalsIgnoreCase("SCANWIFI")) {
+    sendWifiScanOverBle();
   } else if (raw.equalsIgnoreCase("PINS")) {
     String pj = buildPinsJson();
     Serial.println(pj);

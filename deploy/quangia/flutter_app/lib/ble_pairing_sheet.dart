@@ -39,16 +39,20 @@ class _BlePairingSheetState extends State<BlePairingSheet> {
   bool _hidePass = true;
 
   bool _scanning = false;
+  bool _wifiScanning = false;
+  bool _wifiScanDone = false;
   bool _connecting = false;
   bool _sending = false;
   String? _error;
   String? _statusMsg;
 
   final List<ScanResult> _found = [];
+  final List<Map<String, dynamic>> _scannedWifi = [];
   StreamSubscription<List<ScanResult>>? _scanSub;
   StreamSubscription<BluetoothConnectionState>? _connSub;
   StreamSubscription<List<int>>? _txSub;
   Timer? _statusTimer;
+  Timer? _wifiScanTimer;
 
   BluetoothDevice? _device;
   BluetoothCharacteristic? _rxChar;
@@ -58,6 +62,7 @@ class _BlePairingSheetState extends State<BlePairingSheet> {
   @override
   void dispose() {
     _statusTimer?.cancel();
+    _wifiScanTimer?.cancel();
     _scanSub?.cancel();
     _txSub?.cancel();
     _connSub?.cancel();
@@ -161,6 +166,8 @@ class _BlePairingSheetState extends State<BlePairingSheet> {
   Future<void> _disconnectDevice() async {
     _statusTimer?.cancel();
     _statusTimer = null;
+    _wifiScanTimer?.cancel();
+    _wifiScanTimer = null;
     await _txSub?.cancel();
     _txSub = null;
     await _connSub?.cancel();
@@ -174,6 +181,9 @@ class _BlePairingSheetState extends State<BlePairingSheet> {
       _rxChar = null;
       _txChar = null;
       _espStatus = null;
+      _wifiScanning = false;
+      _wifiScanDone = false;
+      _scannedWifi.clear();
     });
   }
 
@@ -184,9 +194,70 @@ class _BlePairingSheetState extends State<BlePairingSheet> {
       if (!raw.startsWith('{')) return;
       final obj = jsonDecode(raw);
       if (obj is Map<String, dynamic>) {
+        final msgType = obj['type']?.toString() ?? '';
+        if (msgType == 'wifi_start') {
+          setState(() {
+            _scannedWifi.clear();
+            _wifiScanDone = false;
+            _wifiScanning = true;
+          });
+          return;
+        }
+        if (msgType == 'wifi_item') {
+          final netSsid = obj['ssid']?.toString().trim() ?? '';
+          if (netSsid.isEmpty) return;
+          final rssi = (obj['rssi'] is num) ? (obj['rssi'] as num).toInt() : -80;
+          final enc = obj['enc'] == true;
+          setState(() {
+            _scannedWifi.removeWhere((n) => n['ssid'] == netSsid);
+            _scannedWifi.add({'ssid': netSsid, 'rssi': rssi, 'enc': enc});
+            _scannedWifi.sort((a, b) => (b['rssi'] as int).compareTo(a['rssi'] as int));
+          });
+          return;
+        }
+        if (msgType == 'wifi_done') {
+          _wifiScanTimer?.cancel();
+          setState(() {
+            _wifiScanning = false;
+            _wifiScanDone = true;
+            _statusMsg = 'Chọn tên WiFi 2.4GHz bên trên, nhập mật khẩu rồi bấm gửi.';
+          });
+          return;
+        }
         setState(() => _espStatus = obj);
       }
     } catch (_) {}
+  }
+
+  Future<void> _scanWifiViaEsp() async {
+    if (_rxChar == null || _wifiScanning) return;
+    setState(() {
+      _error = null;
+      _scannedWifi.clear();
+      _wifiScanDone = false;
+      _wifiScanning = true;
+      _statusMsg = 'Đang nhờ ESP32 quét các mạng WiFi 2.4GHz quanh đây...';
+    });
+    _wifiScanTimer?.cancel();
+    _wifiScanTimer = Timer(const Duration(seconds: 12), () {
+      if (!mounted) return;
+      setState(() {
+        _wifiScanning = false;
+        _wifiScanDone = true;
+        _error = 'Chưa nhận được danh sách WiFi từ ESP32. Bạn vẫn có thể tự nhập tên WiFi.';
+      });
+    });
+    try {
+      await _sendBleLine('SCANWIFI');
+    } catch (e) {
+      _wifiScanTimer?.cancel();
+      if (mounted) {
+        setState(() {
+          _wifiScanning = false;
+          _error = e.toString().replaceFirst('Exception: ', '');
+        });
+      }
+    }
   }
 
   Future<void> _connectDevice(BluetoothDevice dev) async {
@@ -548,16 +619,133 @@ class _BlePairingSheetState extends State<BlePairingSheet> {
                     ),
                   ),
                   const SizedBox(height: 12),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      const Text(
+                        'Tên WiFi nhà bạn (2.4GHz)',
+                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF9FB0C3)),
+                      ),
+                      TextButton.icon(
+                        style: TextButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                          minimumSize: Size.zero,
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ),
+                        onPressed: _wifiScanning ? null : _scanWifiViaEsp,
+                        icon: _wifiScanning
+                            ? const SizedBox(
+                                width: 12,
+                                height: 12,
+                                child: CircularProgressIndicator(strokeWidth: 1.8, color: Color(0xFF7DD3FC)),
+                              )
+                            : const Icon(Icons.refresh, size: 14, color: Color(0xFF7DD3FC)),
+                        label: Text(
+                          _wifiScanning ? 'Đang quét...' : 'Quét WiFi',
+                          style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: Color(0xFF7DD3FC)),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
                   TextField(
                     controller: _ssidCtrl,
                     decoration: InputDecoration(
-                      labelText: 'Tên WiFi nhà bạn (2.4GHz)',
-                      hintText: 'Ví dụ: Nha_Muine_2.4G',
+                      hintText: 'Bấm Quét WiFi hoặc gõ tên mạng 2.4GHz',
                       filled: true,
                       fillColor: const Color(0xFF090D12),
                       border: OutlineInputBorder(borderRadius: BorderRadius.circular(11)),
                     ),
                   ),
+                  if (_wifiScanning || _scannedWifi.isNotEmpty || _wifiScanDone) ...[
+                    const SizedBox(height: 8),
+                    Container(
+                      constraints: const BoxConstraints(maxHeight: 170),
+                      padding: const EdgeInsets.all(6),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF090D12),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: const Color(0xFF1E2836)),
+                      ),
+                      child: (_wifiScanning && _scannedWifi.isEmpty)
+                          ? const Padding(
+                              padding: EdgeInsets.symmetric(vertical: 12),
+                              child: Center(
+                                child: Text(
+                                  'ESP32 đang quét mạng WiFi 2.4GHz...',
+                                  style: TextStyle(fontSize: 11.5, color: Color(0xFF9FB0C3)),
+                                ),
+                              ),
+                            )
+                          : _scannedWifi.isEmpty
+                              ? const Padding(
+                                  padding: EdgeInsets.symmetric(vertical: 8),
+                                  child: Center(
+                                    child: Text(
+                                      'Chưa thấy mạng WiFi 2.4GHz. Hãy bấm Quét WiFi lại hoặc tự nhập.',
+                                      style: TextStyle(fontSize: 11.5, color: Color(0xFF8B9BB0)),
+                                    ),
+                                  ),
+                                )
+                              : ListView.builder(
+                                  shrinkWrap: true,
+                                  itemCount: _scannedWifi.length,
+                                  itemBuilder: (ctx, idx) {
+                                    final net = _scannedWifi[idx];
+                                    final netSsid = net['ssid'] as String;
+                                    final rssi = net['rssi'] as int;
+                                    final enc = net['enc'] == true;
+                                    final selected = _ssidCtrl.text.trim() == netSsid;
+                                    return InkWell(
+                                      borderRadius: BorderRadius.circular(8),
+                                      onTap: () => setState(() => _ssidCtrl.text = netSsid),
+                                      child: Container(
+                                        margin: const EdgeInsets.only(bottom: 4),
+                                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                                        decoration: BoxDecoration(
+                                          color: selected
+                                              ? const Color(0xFFF59E0B).withValues(alpha: 0.16)
+                                              : const Color(0xFF111720),
+                                          borderRadius: BorderRadius.circular(8),
+                                          border: Border.all(
+                                            color: selected ? const Color(0xFFF59E0B) : Colors.transparent,
+                                          ),
+                                        ),
+                                        child: Row(
+                                          children: [
+                                            Icon(
+                                              Icons.wifi,
+                                              size: 15,
+                                              color: rssi >= -60
+                                                  ? const Color(0xFF34D399)
+                                                  : (rssi >= -75 ? const Color(0xFFFCD34D) : const Color(0xFFF87171)),
+                                            ),
+                                            const SizedBox(width: 8),
+                                            Expanded(
+                                              child: Text(
+                                                netSsid,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                                              ),
+                                            ),
+                                            Text('$rssi dBm', style: const TextStyle(fontSize: 10.5, color: Color(0xFF8B9BB0))),
+                                            if (enc) ...[
+                                              const SizedBox(width: 4),
+                                              const Icon(Icons.lock, size: 12, color: Color(0xFF64748B)),
+                                            ],
+                                            if (selected) ...[
+                                              const SizedBox(width: 4),
+                                              const Icon(Icons.check, size: 14, color: Color(0xFFF59E0B)),
+                                            ],
+                                          ],
+                                        ),
+                                      ),
+                                    );
+                                  },
+                                ),
+                    ),
+                  ],
                   const SizedBox(height: 10),
                   TextField(
                     controller: _passCtrl,

@@ -6,8 +6,10 @@ import {
   Eye,
   EyeOff,
   Loader2,
+  Lock,
   Power,
   Radio,
+  RefreshCw,
   Wifi,
   X,
 } from 'lucide-react';
@@ -66,6 +68,12 @@ interface EspBleStatus {
   devices?: Record<string, string>;
 }
 
+interface ScannedWifiNetwork {
+  ssid: string;
+  rssi: number;
+  enc: boolean;
+}
+
 interface Esp32PairingModalProps {
   open: boolean;
   onClose: () => void;
@@ -83,6 +91,12 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => window.setTimeout(resolve, ms));
 }
 
+function getSignalColor(rssi: number): string {
+  if (rssi >= -60) return 'text-[#34d399]';
+  if (rssi >= -75) return 'text-[#fcd34d]';
+  return 'text-[#f87171]';
+}
+
 export default function Esp32PairingModal({
   open,
   onClose,
@@ -96,6 +110,9 @@ export default function Esp32PairingModal({
   const [showPass, setShowPass] = useState(false);
 
   const [bleBusy, setBleBusy] = useState(false);
+  const [wifiScanning, setWifiScanning] = useState(false);
+  const [wifiScanDone, setWifiScanDone] = useState(false);
+  const [scannedNetworks, setScannedNetworks] = useState<ScannedWifiNetwork[]>([]);
   const [bleConnectedName, setBleConnectedName] = useState('');
   const [bleStatusText, setBleStatusText] = useState('');
   const [bleError, setBleError] = useState('');
@@ -107,8 +124,18 @@ export default function Esp32PairingModal({
   const txCharRef = useRef<WebBleCharacteristic | null>(null);
   const notifyHandlerRef = useRef<((ev: Event) => void) | null>(null);
   const pollTimerRef = useRef<number | null>(null);
+  const scanTimeoutRef = useRef<number | null>(null);
+  const passInputRef = useRef<HTMLInputElement | null>(null);
+
+  const clearScanTimeout = () => {
+    if (scanTimeoutRef.current !== null) {
+      window.clearTimeout(scanTimeoutRef.current);
+      scanTimeoutRef.current = null;
+    }
+  };
 
   const cleanupBle = () => {
+    clearScanTimeout();
     if (pollTimerRef.current !== null) {
       window.clearInterval(pollTimerRef.current);
       pollTimerRef.current = null;
@@ -128,6 +155,7 @@ export default function Esp32PairingModal({
     }
     bleDeviceRef.current = null;
     setBleConnectedName('');
+    setWifiScanning(false);
   };
 
   useEffect(() => {
@@ -137,6 +165,8 @@ export default function Esp32PairingModal({
       setBleStatusText('');
       setEspStatus(null);
       setCopiedBundle(false);
+      setScannedNetworks([]);
+      setWifiScanDone(false);
     } else {
       setTab(getWebBluetooth() ? 'ble' : 'ap');
     }
@@ -152,10 +182,38 @@ export default function Esp32PairingModal({
   const parseEspPayload = (dv?: DataView | null) => {
     if (!dv) return;
     try {
-      const text = new TextDecoder().decode(dv.buffer).trim();
+      const bytes = new Uint8Array(dv.buffer, dv.byteOffset, dv.byteLength);
+      const text = new TextDecoder().decode(bytes).trim();
       if (!text.startsWith('{')) return;
-      const parsed = JSON.parse(text) as EspBleStatus;
-      setEspStatus(parsed);
+      const parsed = JSON.parse(text) as Record<string, unknown>;
+      const msgType = typeof parsed.type === 'string' ? parsed.type : '';
+
+      if (msgType === 'wifi_start') {
+        setScannedNetworks([]);
+        setWifiScanDone(false);
+        setWifiScanning(true);
+        return;
+      }
+      if (msgType === 'wifi_item') {
+        const netSsid = typeof parsed.ssid === 'string' ? parsed.ssid.trim() : '';
+        if (!netSsid) return;
+        const rssi = typeof parsed.rssi === 'number' ? parsed.rssi : -80;
+        const enc = Boolean(parsed.enc);
+        setScannedNetworks((prev) => {
+          const filtered = prev.filter((n) => n.ssid !== netSsid);
+          return [...filtered, { ssid: netSsid, rssi, enc }].sort((a, b) => b.rssi - a.rssi);
+        });
+        return;
+      }
+      if (msgType === 'wifi_done') {
+        clearScanTimeout();
+        setWifiScanning(false);
+        setWifiScanDone(true);
+        setBleStatusText('Chọn tên WiFi 2.4GHz nhà bạn bên trên, nhập mật khẩu rồi bấm gửi.');
+        return;
+      }
+
+      setEspStatus(parsed as EspBleStatus);
     } catch {
       // ignore non-JSON or partial notification
     }
@@ -179,6 +237,121 @@ export default function Esp32PairingModal({
     }
   };
 
+  const ensureBleConnected = async (): Promise<boolean> => {
+    if (rxCharRef.current && bleDeviceRef.current?.gatt?.connected) {
+      return true;
+    }
+    const bt = getWebBluetooth();
+    if (!bt) {
+      setTab('ap');
+      return false;
+    }
+
+    setBleStatusText('Đang mở hộp thoại chọn Bluetooth MTMN-SMART...');
+    cleanupBle();
+
+    const device = await bt.requestDevice({
+      filters: [{ namePrefix: 'MTMN' }, { services: [BLE_SERVICE_UUID] }],
+      optionalServices: [BLE_SERVICE_UUID],
+    });
+    bleDeviceRef.current = device;
+
+    device.addEventListener('gattserverdisconnected', () => {
+      clearScanTimeout();
+      setBleConnectedName('');
+      setWifiScanning(false);
+      rxCharRef.current = null;
+      txCharRef.current = null;
+    });
+
+    setBleStatusText(`Đang kết nối tới ${device.name || 'MTMN-SMART'}...`);
+    const server = await device.gatt?.connect();
+    if (!server) {
+      throw new Error('Không thể khởi tạo kết nối GATT tới ESP32.');
+    }
+
+    const service = await server.getPrimaryService(BLE_SERVICE_UUID);
+    const rxChar = await service.getCharacteristic(BLE_RX_CHAR_UUID);
+    const txChar = await service.getCharacteristic(BLE_TX_CHAR_UUID);
+    rxCharRef.current = rxChar;
+    txCharRef.current = txChar;
+
+    const onNotify = (ev: Event) => {
+      const target = ev.target as WebBleCharacteristic;
+      parseEspPayload(target.value);
+    };
+    notifyHandlerRef.current = onNotify;
+    txChar.addEventListener('characteristicvaluechanged', onNotify);
+    await txChar.startNotifications();
+
+    try {
+      const initialDv = await txChar.readValue();
+      parseEspPayload(initialDv);
+    } catch {
+      // optional initial read
+    }
+
+    setBleConnectedName(device.name || 'MTMN-SMART');
+    return true;
+  };
+
+  const startStatusPolling = () => {
+    if (pollTimerRef.current !== null) {
+      window.clearInterval(pollTimerRef.current);
+    }
+    let checks = 0;
+    pollTimerRef.current = window.setInterval(() => {
+      checks += 1;
+      if (!rxCharRef.current || checks > 8) {
+        if (pollTimerRef.current !== null) {
+          window.clearInterval(pollTimerRef.current);
+          pollTimerRef.current = null;
+        }
+        return;
+      }
+      void sendBleLine('STATUS').catch(() => {});
+    }, 2500);
+  };
+
+  const scanWifiViaEsp32 = async () => {
+    if (wifiScanning || bleBusy) return;
+    setBleError('');
+    setBleBusy(true);
+    try {
+      const ok = await ensureBleConnected();
+      if (!ok) return;
+
+      setScannedNetworks([]);
+      setWifiScanDone(false);
+      setWifiScanning(true);
+      setBleStatusText('Đang nhờ ESP32 quét các mạng WiFi 2.4GHz quanh đây...');
+
+      clearScanTimeout();
+      scanTimeoutRef.current = window.setTimeout(() => {
+        setWifiScanning(false);
+        setWifiScanDone(true);
+        setBleStatusText('');
+        setBleError(
+          'Chưa nhận được danh sách WiFi từ ESP32. Hãy kiểm tra mạch đã nạp bản firmware mới hỗ trợ SCANWIFI, hoặc tự nhập tên WiFi bên trên.',
+        );
+      }, 12000);
+
+      await sendBleLine('SCANWIFI');
+    } catch (err) {
+      clearScanTimeout();
+      setWifiScanning(false);
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.toLowerCase().includes('cancel') || msg.toLowerCase().includes('chosen')) {
+        setBleStatusText('');
+      } else {
+        setBleError(msg || 'Không thể kết nối ESP32 để quét WiFi.');
+        setBleStatusText('');
+      }
+    } finally {
+      setBleBusy(false);
+    }
+  };
+
   const connectAndPairBle = async (e?: FormEvent) => {
     if (e) e.preventDefault();
     const bt = getWebBluetooth();
@@ -187,63 +360,25 @@ export default function Esp32PairingModal({
       return;
     }
     const cleanSsid = ssid.trim();
-    if (!cleanSsid) {
-      setBleError('Vui lòng nhập tên WiFi 2.4GHz nhà bạn trước khi ghép đôi.');
-      return;
-    }
     if (!pairBundle) {
       setBleError('Không đọc được phiên đăng nhập Google. Hãy đăng nhập lại.');
       return;
     }
 
+    // Nếu chưa nhập WiFi thì tự kết nối Bluetooth rồi quét luôn danh sách WiFi quanh ESP32
+    if (!cleanSsid) {
+      await scanWifiViaEsp32();
+      return;
+    }
+
     setBleBusy(true);
     setBleError('');
-    setBleStatusText('Đang mở hộp thoại quét Bluetooth MTMN-SMART...');
 
     try {
-      cleanupBle();
-      const device = await bt.requestDevice({
-        filters: [{ namePrefix: 'MTMN' }, { services: [BLE_SERVICE_UUID] }],
-        optionalServices: [BLE_SERVICE_UUID],
-      });
-      bleDeviceRef.current = device;
+      const ok = await ensureBleConnected();
+      if (!ok) return;
 
-      device.addEventListener('gattserverdisconnected', () => {
-        setBleConnectedName('');
-        rxCharRef.current = null;
-        txCharRef.current = null;
-      });
-
-      setBleStatusText(`Đang kết nối tới ${device.name || 'MTMN-SMART'}...`);
-      const server = await device.gatt?.connect();
-      if (!server) {
-        throw new Error('Không thể khởi tạo kết nối GATT tới ESP32.');
-      }
-
-      const service = await server.getPrimaryService(BLE_SERVICE_UUID);
-      const rxChar = await service.getCharacteristic(BLE_RX_CHAR_UUID);
-      const txChar = await service.getCharacteristic(BLE_TX_CHAR_UUID);
-      rxCharRef.current = rxChar;
-      txCharRef.current = txChar;
-
-      const onNotify = (ev: Event) => {
-        const target = ev.target as WebBleCharacteristic;
-        parseEspPayload(target.value);
-      };
-      notifyHandlerRef.current = onNotify;
-      txChar.addEventListener('characteristicvaluechanged', onNotify);
-      await txChar.startNotifications();
-
-      try {
-        const initialDv = await txChar.readValue();
-        parseEspPayload(initialDv);
-      } catch {
-        // optional initial read
-      }
-
-      setBleConnectedName(device.name || 'MTMN-SMART');
       setBleStatusText('Đang gửi tài khoản Firebase & WiFi sang ESP32...');
-
       await sendBleLine(`PAIR ${pairBundle}`);
       await sleep(120);
       await sendBleLine(`WIFI ${cleanSsid}|${wifiPass}`);
@@ -251,20 +386,7 @@ export default function Esp32PairingModal({
       await sendBleLine('STATUS');
 
       setBleStatusText('Đã gửi cấu hình sang ESP32! Đang chờ ESP32 nối WiFi & Firebase...');
-
-      // Ask ESP32 for status updates over the next 20s until WiFi + Firebase turn green
-      let checks = 0;
-      pollTimerRef.current = window.setInterval(() => {
-        checks += 1;
-        if (!rxCharRef.current || checks > 8) {
-          if (pollTimerRef.current !== null) {
-            window.clearInterval(pollTimerRef.current);
-            pollTimerRef.current = null;
-          }
-          return;
-        }
-        void sendBleLine('STATUS').catch(() => {});
-      }, 2500);
+      startStatusPolling();
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       if (msg.toLowerCase().includes('cancel') || msg.toLowerCase().includes('chosen')) {
@@ -276,6 +398,12 @@ export default function Esp32PairingModal({
     } finally {
       setBleBusy(false);
     }
+  };
+
+  const selectScannedWifi = (netSsid: string) => {
+    setSsid(netSsid);
+    setBleError('');
+    window.setTimeout(() => passInputRef.current?.focus(), 60);
   };
 
   const toggleBleRelay = async (id: string) => {
@@ -334,25 +462,25 @@ export default function Esp32PairingModal({
           <button
             type="button"
             onClick={() => setTab('ble')}
-            className={`flex min-h-[38px] items-center justify-center gap-1.5 rounded-[9px] px-2 text-[12px] font-semibold transition-colors ${
+            className={`flex min-h-[38px] items-center justify-center gap-1.5 whitespace-nowrap rounded-[9px] px-2 text-[11.5px] font-semibold transition-colors ${
               tab === 'ble'
                 ? 'bg-[#f59e0b] text-[#090d12]'
                 : 'text-[#8b9bb0] hover:bg-[#151d28] hover:text-white'
             }`}
           >
-            <Bluetooth className="h-3.5 w-3.5" />
+            <Bluetooth className="h-3.5 w-3.5 shrink-0" />
             <span>Bluetooth (1 chạm)</span>
           </button>
           <button
             type="button"
             onClick={() => setTab('ap')}
-            className={`flex min-h-[38px] items-center justify-center gap-1.5 rounded-[9px] px-2 text-[12px] font-semibold transition-colors ${
+            className={`flex min-h-[38px] items-center justify-center gap-1.5 whitespace-nowrap rounded-[9px] px-2 text-[11.5px] font-semibold transition-colors ${
               tab === 'ap'
                 ? 'bg-[#f59e0b] text-[#090d12]'
                 : 'text-[#8b9bb0] hover:bg-[#151d28] hover:text-white'
             }`}
           >
-            <Wifi className="h-3.5 w-3.5" />
+            <Wifi className="h-3.5 w-3.5 shrink-0" />
             <span>WiFi ESP32 (iPhone)</span>
           </button>
         </div>
@@ -379,16 +507,78 @@ export default function Esp32PairingModal({
               <>
                 <form onSubmit={connectAndPairBle} className="space-y-3">
                   <div>
-                    <label htmlFor="pair-wifi-ssid" className="mb-1 block text-xs font-semibold text-[#8b9bb0]">
-                      Tên WiFi nhà bạn (chọn mạng 2.4GHz)
-                    </label>
+                    <div className="mb-1.5 flex items-center justify-between gap-2">
+                      <label htmlFor="pair-wifi-ssid" className="text-xs font-semibold text-[#8b9bb0]">
+                        Tên WiFi nhà bạn (2.4GHz)
+                      </label>
+                      <button
+                        type="button"
+                        onClick={scanWifiViaEsp32}
+                        disabled={bleBusy || wifiScanning}
+                        className="inline-flex items-center gap-1 rounded-md border border-[#38bdf8]/40 bg-[#0c2236] px-2.5 py-1 text-[11px] font-semibold text-[#7DD3FC] transition-colors hover:bg-[#123250] disabled:opacity-60"
+                      >
+                        {wifiScanning ? (
+                          <Loader2 className="h-3 w-3 animate-spin" />
+                        ) : (
+                          <RefreshCw className="h-3 w-3" />
+                        )}
+                        <span>{wifiScanning ? 'Đang quét...' : 'Quét WiFi'}</span>
+                      </button>
+                    </div>
                     <input
                       id="pair-wifi-ssid"
                       value={ssid}
                       onChange={(e) => setSsid(e.target.value)}
-                      placeholder="Ví dụ: Nha_Muine_2.4G"
+                      placeholder="Bấm Quét WiFi hoặc gõ tên mạng 2.4GHz"
                       className="min-h-[42px] w-full rounded-[10px] border border-[#1e2836] bg-[#090d12] px-3 text-sm text-white focus:border-[#f59e0b] focus:outline-none"
                     />
+                    {(wifiScanning || scannedNetworks.length > 0 || wifiScanDone) && (
+                      <div className="mt-2 rounded-[10px] border border-[#1e2836] bg-[#090d12] p-2">
+                        {wifiScanning && scannedNetworks.length === 0 ? (
+                          <div className="flex items-center justify-center gap-2 py-3 text-xs text-[#9fb0c3]">
+                            <Loader2 className="h-3.5 w-3.5 animate-spin text-[#38bdf8]" />
+                            <span>ESP32 đang quét mạng WiFi 2.4GHz quanh đây...</span>
+                          </div>
+                        ) : scannedNetworks.length === 0 ? (
+                          <p className="py-2 text-center text-xs text-[#8b9bb0]">
+                            Không tìm thấy mạng WiFi 2.4GHz nào. Hãy bấm Quét WiFi lại hoặc tự gõ tên.
+                          </p>
+                        ) : (
+                          <div className="max-h-[168px] space-y-1 overflow-y-auto pr-0.5">
+                            {scannedNetworks.map((net) => {
+                              const selected = ssid.trim() === net.ssid;
+                              return (
+                                <button
+                                  key={net.ssid}
+                                  type="button"
+                                  onClick={() => selectScannedWifi(net.ssid)}
+                                  className={`flex w-full items-center justify-between gap-2 rounded-[8px] border px-2.5 py-2 text-left text-xs transition-colors ${
+                                    selected
+                                      ? 'border-[#f59e0b] bg-[#f59e0b]/14 text-white'
+                                      : 'border-transparent bg-[#111720] text-[#cbd5e1] hover:border-[#2c3a4e] hover:bg-[#151d28]'
+                                  }`}
+                                >
+                                  <span className="flex min-w-0 items-center gap-2">
+                                    <Wifi className={`h-3.5 w-3.5 shrink-0 ${getSignalColor(net.rssi)}`} />
+                                    <span className="truncate font-medium">{net.ssid}</span>
+                                  </span>
+                                  <span className="flex shrink-0 items-center gap-1.5 text-[10.5px] text-[#8b9bb0]">
+                                    <span>{net.rssi} dBm</span>
+                                    {net.enc && <Lock className="h-3 w-3 text-[#64748b]" />}
+                                    {selected && <Check className="h-3.5 w-3.5 text-[#f59e0b]" />}
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                    {!bleConnectedName && !wifiScanning && scannedNetworks.length === 0 && (
+                      <p className="mt-1 text-[10.5px] text-[#64748b]">
+                        Trình duyệt sẽ kết nối Bluetooth tới ESP32 để nhờ mạch quét danh sách WiFi 2.4GHz thật quanh nhà bạn.
+                      </p>
+                    )}
                   </div>
                   <div>
                     <label htmlFor="pair-wifi-pass" className="mb-1 block text-xs font-semibold text-[#8b9bb0]">
@@ -396,6 +586,7 @@ export default function Esp32PairingModal({
                     </label>
                     <div className="relative">
                       <input
+                        ref={passInputRef}
                         id="pair-wifi-pass"
                         type={showPass ? 'text' : 'password'}
                         value={wifiPass}
@@ -428,12 +619,22 @@ export default function Esp32PairingModal({
 
                   <button
                     type="submit"
-                    disabled={bleBusy}
+                    disabled={bleBusy || wifiScanning}
                     className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-[11px] bg-[#f59e0b] px-4 text-sm font-bold text-[#090d12] transition-colors hover:bg-[#fbbf24] disabled:opacity-60"
                   >
-                    {bleBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Bluetooth className="h-4 w-4" />}
+                    {bleBusy || wifiScanning ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <Bluetooth className="h-4 w-4" />
+                    )}
                     <span>
-                      {bleConnectedName ? 'Gửi lại WiFi & Tài khoản qua Bluetooth' : 'Quét & Ghép đôi MTMN-SMART'}
+                      {bleConnectedName
+                        ? ssid.trim()
+                          ? 'Gửi WiFi & Tài khoản qua Bluetooth'
+                          : 'Quét danh sách WiFi quanh ESP32'
+                        : ssid.trim()
+                          ? 'Kết nối & Ghép đôi MTMN-SMART'
+                          : 'Quét & Ghép đôi MTMN-SMART'}
                     </span>
                   </button>
                 </form>

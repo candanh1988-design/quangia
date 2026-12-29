@@ -926,6 +926,88 @@ void handleBleCommand(String raw) {
   // Hỗ trợ lệnh văn bản ngắn gọn
   if (raw.equalsIgnoreCase("STATUS")) {
     notifyBleStatus();
+  } else if (raw.equalsIgnoreCase("SCANWIFI")) {
+    if (bleTxChar && bleClientConnected) {
+      bleTxChar->setValue("{\"type\":\"wifi_start\"}");
+      bleTxChar->notify();
+      delay(35);
+    }
+    if (WiFi.getMode() == WIFI_OFF) {
+      WiFi.mode(WIFI_STA);
+      delay(60);
+    }
+    int count = WiFi.scanNetworks(false, false, false, 180);
+    struct NetEntry {
+      String ssid;
+      int rssi;
+      bool enc;
+    };
+    NetEntry nets[15];
+    int found = 0;
+    for (int i = 0; i < count; i++) {
+      String s = WiFi.SSID(i);
+      if (s.isEmpty()) continue;
+      int rssi = WiFi.RSSI(i);
+      bool enc = (WiFi.encryptionType(i) != WIFI_AUTH_OPEN);
+      int dupIdx = -1;
+      for (int j = 0; j < found; j++) {
+        if (nets[j].ssid.equals(s)) {
+          dupIdx = j;
+          break;
+        }
+      }
+      if (dupIdx >= 0) {
+        if (rssi > nets[dupIdx].rssi) {
+          nets[dupIdx].rssi = rssi;
+          nets[dupIdx].enc = enc;
+        }
+        continue;
+      }
+      if (found < 15) {
+        nets[found++] = {s, rssi, enc};
+      } else {
+        int weakest = 0;
+        for (int j = 1; j < found; j++) {
+          if (nets[j].rssi < nets[weakest].rssi) weakest = j;
+        }
+        if (rssi > nets[weakest].rssi) {
+          nets[weakest] = {s, rssi, enc};
+        }
+      }
+    }
+    WiFi.scanDelete();
+    for (int i = 0; i < found - 1; i++) {
+      for (int j = i + 1; j < found; j++) {
+        if (nets[j].rssi > nets[i].rssi) {
+          NetEntry tmp = nets[i];
+          nets[i] = nets[j];
+          nets[j] = tmp;
+        }
+      }
+    }
+    for (int i = 0; i < found; i++) {
+      if (bleTxChar && bleClientConnected) {
+        JsonDocument itemDoc;
+        itemDoc["type"] = "wifi_item";
+        itemDoc["ssid"] = nets[i].ssid;
+        itemDoc["rssi"] = nets[i].rssi;
+        itemDoc["enc"] = nets[i].enc;
+        String itemJson;
+        serializeJson(itemDoc, itemJson);
+        bleTxChar->setValue(itemJson.c_str());
+        bleTxChar->notify();
+        delay(40);
+      }
+    }
+    if (bleTxChar && bleClientConnected) {
+      JsonDocument doneDoc;
+      doneDoc["type"] = "wifi_done";
+      doneDoc["count"] = found;
+      String doneJson;
+      serializeJson(doneDoc, doneJson);
+      bleTxChar->setValue(doneJson.c_str());
+      bleTxChar->notify();
+    }
   } else if (raw.equalsIgnoreCase("REBOOT")) {
     delay(150);
     ESP.restart();
